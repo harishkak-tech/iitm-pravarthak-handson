@@ -184,6 +184,26 @@ def _chunk_recursively(text: str, max_size: int) -> list[str]:
     return chunks
 
 
+_DEVANAGARI = re.compile(r"[\u0900-\u097f\ua8e0-\ua8ff]+")
+
+
+def _english_line(text: str) -> str:
+    if not _DEVANAGARI.search(text):
+        return text
+    remaining = _DEVANAGARI.sub(" ", text)
+    return " ".join(remaining.split()) if re.search("[A-Za-z]", remaining) else ""
+
+
+def _ocr_scan(page, tessdata):
+    from PIL import Image
+    import tesserocr
+
+    pix = page.get_pixmap(dpi=200, colorspace="rgb", alpha=False)
+    with tesserocr.PyTessBaseAPI(path=str(tessdata), lang="hin+eng", psm=3) as engine:
+        engine.SetImage(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
+        return engine.GetUTF8Text()
+
+
 def _load_pdf_documents(
     corpus_dir: str | Path,
     *,
@@ -203,16 +223,35 @@ def _load_pdf_documents(
     documents: list[dict[str, Any]] = []
     for path in paths:
         pages: list[dict[str, Any]] = []
+        had_text = False
         with pymupdf.open(path) as pdf:
             for page_number, page in enumerate(pdf, start=1):
                 text = page.get_text("text").strip()
+                if corpus_settings.english_only and sum(c.isalpha() for c in text) < 60 and any(
+                    (page.rect & pymupdf.Rect(image["bbox"])).get_area() >= 0.15 * page.rect.get_area()
+                    for image in page.get_image_info()
+                ):
+                    import sys
+                    tessdata = os.getenv("TESSDATA_PREFIX") or Path(sys.prefix) / "tessdata"
+                    recognized = _ocr_scan(page, tessdata)
+                    had_text = had_text or bool(recognized.strip() or text)
+                    if recognized.strip():
+                        lines = [{"text": value, "font_size": 0.0, "bold": False}
+                                 for line in recognized.splitlines() if (value := _english_line(line.strip()))]
+                        text = "\n".join(line["text"] for line in lines)
+                        if re.search("[A-Za-z]", text):
+                            pages.append({"number": page_number, "text": text, "lines": lines})
+                        continue
                 if not text:
                     continue
+                had_text = True
                 lines: list[dict[str, Any]] = []
                 for block in page.get_text("dict")["blocks"]:
                     for line in block.get("lines", []):
                         spans = line.get("spans", [])
                         line_text = "".join(str(span["text"]) for span in spans).strip()
+                        if corpus_settings.english_only:
+                            line_text = _english_line(line_text)
                         if line_text:
                             lines.append(
                                 {
@@ -221,8 +260,14 @@ def _load_pdf_documents(
                                     "bold": any("bold" in str(span["font"]).lower() for span in spans),
                                 }
                             )
+                if corpus_settings.english_only:
+                    text = "\n".join(line["text"] for line in lines)
+                    if not text:
+                        continue
                 pages.append({"number": page_number, "text": text, "lines": lines})
         if not pages:
+            if corpus_settings.english_only and had_text:
+                continue
             raise ValueError(f"No extractable text found in PDF corpus document: {path}")
         documents.append({"id": f"{path.stem}{corpus_settings.source_id_extension}", "pages": pages})
     return documents

@@ -4,6 +4,12 @@ Weeks 10–12 now add versioned KB ingestion, citation-ID validation, optional
 reranker score filtering, and evaluation KPIs. See
 [the implementation and migration notes](docs/adr/0003-versioned-evidence-and-evaluation.md).
 Run `python scripts/ingest_qdrant.py` once to publish the new snapshot payloads.
+
+With `rag.corpus.english_only` enabled, ingestion removes Devanagari from
+extracted lines and runs local Tesseract OCR on image-heavy pages with little
+native text. Install the English and Hindi Tesseract language files
+(`eng.traineddata` and `hin.traineddata`) in the virtual environment's
+`tessdata` directory or point `TESSDATA_PREFIX` at their directory.
 No answer or embedding caching is added.
 All new features have configurable switches; see the
 [feature flags and re-ingestion table](docs/feature-flags.md).

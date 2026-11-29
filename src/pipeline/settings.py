@@ -59,8 +59,9 @@ class MetadataSettings(BaseModel):
 class CorpusSettings(BaseModel):
     """Input documents for a reusable PDF corpus."""
 
-    directory: Path = Path("docs/corpus_pdf_styled")
+    directory: Path = Path("docs/official_policy_pdfs")
     file_glob: str = "*.pdf"
+    english_only: bool = True
     # Retain .txt IDs for the existing golden set. Use ".pdf" for a new corpus if preferred.
     source_id_extension: str = ".txt"
 
