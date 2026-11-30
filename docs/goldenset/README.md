@@ -1,4 +1,36 @@
-# Golden set for the current policy corpus
+# Golden sets
+
+## Official policy PDF corpus
+
+`golden_set_official_policy_400.jsonl` contains 400 source-reviewed, answerable
+questions covering all 36 PDFs in `docs/official_policy_pdfs`. It replaces the
+earlier template-based draft in that file.
+
+- 100 easy questions retrieve directly stated facts.
+- 200 medium questions combine related requirements, roles or qualifications.
+- 100 tough questions apply rules to scenarios, calculate entitlements or
+  distinguish exceptions and misleading inferences.
+
+Each entry has a concrete `expected_behavior`, evidence text, one-based PDF
+page references and source-file SHA-256 hashes. Evidence is whitespace-normalised
+text from the cited pages; scanned pages use OCR. Page numbers refer to PDF page
+positions, which can differ from printed page numbers. Document IDs retain the
+`.txt` suffix used by the application's retrieval and evaluation schema.
+
+Expectations are grounded in the supplied corpus versions, not subsequent policy
+updates. Equivalent wording is acceptable. Scenario inputs are hypothetical;
+their rules and calculations come from the cited provisions. Difficulty labels
+are editorial classifications, not measured model success rates. Coverage means
+every document is represented, not every provision is tested.
+
+The 400 entries were checked for schema compatibility, unique IDs/questions,
+difficulty counts, document coverage and evidence/page correspondence. Source
+review is separate from running the RAG benchmark; no generation/judge run was
+performed as part of this revision. The file is separate from the older set
+below and does not automatically change the application's selected golden path.
+For the official corpus, select `docs/goldenset/golden_set_official_policy_400.jsonl`.
+
+## Earlier 14-document corpus
 
 On 16 October 2026, a joined JSONL line was separated and missing source,
 answerability, evaluation-type and evidence metadata was restored for

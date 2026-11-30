@@ -9,8 +9,10 @@ from src.pipeline.settings import RagSettings
 
 def test_absolute_and_relative_corpus_paths_reuse_existing_collection():
     base = RagSettings()
+    portable_settings = base.indexing_settings()
+    portable_settings["corpus"]["directory"] = base.corpus.directory.as_posix()
     existing_hash = hashlib.sha256(json.dumps(
-        base.indexing_settings(), sort_keys=True, separators=(",", ":"),
+        portable_settings, sort_keys=True, separators=(",", ":"),
     ).encode()).hexdigest()[:12]
     assert base.collection_name().endswith(existing_hash)
     absolute = base.model_copy(deep=True)

@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import csv
-from collections import Counter
+from collections import Counter, OrderedDict
 from contextvars import ContextVar
 import json
 import math
@@ -672,10 +672,14 @@ def get_index(
 
 _qdrant_clients: dict[tuple, Any] = {}
 _qdrant_clients_lock = RLock()
+_published_indexes: OrderedDict[tuple, tuple[Any, str, tuple[Chunk, ...] | None]] = OrderedDict()
+_published_indexes_lock = RLock()
 
 
 def close_qdrant_clients() -> None:
     """Release pooled clients at shutdown, after active requests have finished."""
+    with _published_indexes_lock:
+        _published_indexes.clear()
     with _qdrant_clients_lock:
         clients = list(_qdrant_clients.values())
         _qdrant_clients.clear()
@@ -884,6 +888,97 @@ def index_corpus_in_qdrant(
         collection_name=resolved_collection_name,
         rag_settings=rag,
     )
+
+
+def load_published_qdrant_index(rag: RagSettings) -> tuple[list[Chunk], str]:
+    """Reuse published text locally, checking one stored point for retirement."""
+    client = get_qdrant_client(rag)
+    # Serialize cold loads so concurrent questions share one payload download.
+    with _published_indexes_lock:
+        return _load_published_qdrant_index(client, rag)
+
+
+def _load_published_qdrant_index(client: Any, rag: RagSettings) -> tuple[list[Chunk], str]:
+    collection = rag.collection_name()
+    cache_key = (client, collection)
+    cached = _published_indexes.get(cache_key) if rag.qdrant.versioned_ingestion_enabled else None
+    if cached is not None:
+        point_id, version, chunks = cached
+        records = _qdrant_read(
+            client, "retrieve", retries=rag.qdrant.read_retries,
+            collection_name=collection, ids=[point_id], with_vectors=False,
+            with_payload=["kb_version", "snapshot_ready", "deleted_at"],
+        )
+        payload = records[0].payload if records else {}
+        if (payload.get("kb_version") == version and payload.get("snapshot_ready") is True
+                and payload.get("deleted_at") is None):
+            if chunks is not None or rag.retrieval.strategy == "semantic":
+                _published_indexes.move_to_end(cache_key)
+                return list(chunks or ()), version
+        _published_indexes.pop(cache_key)
+    missing = (
+        f"No published index is available in Qdrant collection '{collection}'. "
+        "Run python scripts/ingest_qdrant.py before asking questions."
+    )
+    if not _qdrant_read(client, "collection_exists", retries=rag.qdrant.read_retries,
+                        collection_name=collection):
+        raise RuntimeError(missing)
+    version = ""
+    expected_count = None
+    scroll_filter = None
+    if rag.qdrant.versioned_ingestion_enabled:
+        records, _ = _qdrant_read(
+            client, "scroll", retries=rag.qdrant.read_retries,
+            collection_name=collection, scroll_filter=live_filter(), limit=1,
+            with_payload=True, with_vectors=False,
+        )
+        if not records or not records[0].payload.get("kb_version"):
+            raise RuntimeError(missing)
+        version = records[0].payload["kb_version"]
+        point_id = records[0].id
+        # Pin one complete snapshot even while a publisher retires its predecessor.
+        scroll_filter = live_filter(_build_qdrant_filter({"kb_version": version}))
+        if rag.retrieval.strategy == "semantic":
+            _remember_published_index(cache_key, point_id, version, None)
+            return [], version
+        expected_count = _qdrant_read(
+            client, "count", retries=rag.qdrant.read_retries,
+            collection_name=collection, count_filter=scroll_filter, exact=True,
+        ).count
+    chunks: list[Chunk] = []
+    offset = None
+    while True:
+        records, offset = _qdrant_read(
+            client, "scroll", retries=rag.qdrant.read_retries,
+            collection_name=collection, scroll_filter=scroll_filter,
+            limit=256, offset=offset, with_payload=True, with_vectors=False,
+        )
+        for record in records:
+            payload = record.payload or {}
+            if not all(key in payload for key in ("chunk_id", "source", "text")):
+                raise RuntimeError(missing)
+            chunks.append(Chunk(
+                payload["chunk_id"], payload["source"], payload["text"], None,
+                {key: value for key, value in payload.items()
+                 if key not in {"chunk_id", "source", "text"}},
+            ))
+        if offset is None:
+            break
+    if not chunks:
+        raise RuntimeError(missing)
+    if expected_count is not None and len(chunks) != expected_count:
+        raise RuntimeError("The published Qdrant snapshot changed during retrieval. Retry the question.")
+    if version:
+        _remember_published_index(cache_key, point_id, version, tuple(chunks))
+    return chunks, version or snapshot_version(chunks)
+
+
+def _remember_published_index(key, point_id, version, chunks) -> None:
+    """Bound retained snapshots, including their client references."""
+    _published_indexes[key] = (point_id, version, chunks)
+    _published_indexes.move_to_end(key)
+    while len(_published_indexes) > 4:
+        _published_indexes.popitem(last=False)
 
 
 def retrieve_from_qdrant(
@@ -1418,16 +1513,19 @@ async def _ask_rag_single(
         if retrieval.rerank_enabled
         else result_count
     )
-    index = get_index(
-        corpus_dir or rag.corpus.directory,
-        chunking=rag.chunking,
-        metadata=rag.metadata,
-        corpus_settings=rag.corpus,
-        embedding=rag.embedding,
-        detect_corpus_changes=rag.corpus_change_detection_enabled,
-    )
-    # Copy metadata: never mutate shared cached Chunk instances during concurrent queries.
-    kb_version = snapshot_version(index)
+    resolved_use_qdrant = retrieval.use_qdrant if use_qdrant is None else use_qdrant
+    if resolved_use_qdrant:
+        index, kb_version = await asyncio.to_thread(load_published_qdrant_index, rag)
+    else:
+        index = get_index(
+            corpus_dir or rag.corpus.directory,
+            chunking=rag.chunking,
+            metadata=rag.metadata,
+            corpus_settings=rag.corpus,
+            embedding=rag.embedding,
+            detect_corpus_changes=rag.corpus_change_detection_enabled,
+        )
+        kb_version = snapshot_version(index)
     cache_vector = None
     cache = SemanticCache(rag.semantic_cache.db_path)
     cache_scope = json.dumps({
@@ -1460,7 +1558,6 @@ async def _ask_rag_single(
     if rag.qdrant.versioned_ingestion_enabled:
         metadata_filters["kb_version"] = kb_version
     retrieval_llm_cost = 0.0
-    resolved_use_qdrant = retrieval.use_qdrant if use_qdrant is None else use_qdrant
     if retrieval.query_rewrite_enabled:
         retrieved, _rewrites, retrieval_llm_cost = await _retrieve_with_query_rewriting(
             question,

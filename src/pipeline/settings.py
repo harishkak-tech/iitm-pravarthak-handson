@@ -194,9 +194,9 @@ class RagSettings(BaseModel):
         directory = self.corpus.directory
         resolved = (project_root / directory).resolve()
         try:
-            canonical_directory = str(resolved.relative_to(project_root))
+            canonical_directory = resolved.relative_to(project_root).as_posix()
         except ValueError:
-            canonical_directory = str(resolved)
+            canonical_directory = resolved.as_posix()
         indexing["corpus"]["directory"] = canonical_directory
         payload = json.dumps(indexing, sort_keys=True, separators=(",", ":"))
         fingerprint = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
