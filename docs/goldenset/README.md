@@ -1,5 +1,34 @@
 # Golden sets
 
+## Export failed cases for review
+
+In the admin UI, open **Golden evaluations**, select a run, and click
+**Export failed cases**. The Markdown download contains every failed case in
+that run regardless of search/status filters. This is available in both the
+React UI and Streamlit viewer. Runs with no failures have no export to download.
+
+From the repository root, pass the saved golden-run ID:
+
+```powershell
+python scripts/export_golden_failures.py --run-id 4
+```
+
+This writes `docs/reports/golden_run_4_failures.md`, which can be checked into Git.
+It includes saved questions, expectations, answers, judge explanations, scores,
+citations, selected evidence and other retrieved candidates, plus reviewer-note
+fields. It reads SQLite without modifying it and makes no API calls. It uses
+historical run data rather than the current golden file. Missing evidence in
+older runs is explicitly labelled. Existing reports are protected by default.
+
+```powershell
+python scripts/export_golden_failures.py --run-id 4 --db results.db --output docs/reports/run4_review.md
+```
+
+Add `--overwrite` only to replace an existing report and its review notes.
+The script needs only standard Python; activating the application environment
+is not required. The default database is `APP_RESULTS_DB` if set, otherwise the
+repository's `results.db`.
+
 ## Official policy PDF corpus
 
 `golden_set_official_policy_400.jsonl` contains 400 source-reviewed, answerable

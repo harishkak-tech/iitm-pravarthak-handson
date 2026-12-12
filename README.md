@@ -5,9 +5,12 @@ reranker score filtering, and evaluation KPIs. See
 [the implementation and migration notes](docs/adr/0003-versioned-evidence-and-evaluation.md).
 Run `python scripts/ingest_qdrant.py` once to publish the new snapshot payloads.
 
+Ingestion reads the embedded text in `docs/searchable_pdfs/official_policy_pdfs`.
 With `rag.corpus.english_only` enabled, ingestion removes Devanagari from
-extracted lines and runs local Tesseract OCR on image-heavy pages with little
-native text. Install the English and Hindi Tesseract language files
+extracted lines. For a custom scanned corpus, enable
+`rag.corpus.ocr_fallback_enabled` alongside `english_only` to run local
+Tesseract on image-heavy pages with little extractable text.
+Install the English and Hindi Tesseract language files
 (`eng.traineddata` and `hin.traineddata`) in the virtual environment's
 `tessdata` directory or point `TESSDATA_PREFIX` at their directory.
 No answer or embedding caching is added.

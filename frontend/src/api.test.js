@@ -2,6 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { publicAnswer, request } from './api.js';
 
+test('report requests retain authentication and return a downloadable blob', async () => {
+  const previous = globalThis.fetch;
+  const report = new Blob(['# Failed cases'], { type: 'text/markdown' });
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, '/api/admin/runs/7/failures/report');
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    return { ok: true, blob: async () => report };
+  };
+  try {
+    assert.equal(await request('/admin/runs/7/failures/report', { token: 'test-token', asBlob: true }), report);
+  } finally { globalThis.fetch = previous; }
+});
+
 test('public display hides known citations while preserving Markdown links and brackets', () => {
   const answer = { content: 'Supported [source#1]. [note] [website](https://example.com) [Sources: source#1, chunk#2]', sources: ['source#1'], evidence: [{ chunk_id: 'chunk#2' }] };
   assert.equal(publicAnswer(answer), 'Supported. [note] [website](https://example.com)');

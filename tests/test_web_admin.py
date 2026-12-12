@@ -28,7 +28,7 @@ def sign_in(client):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
-@pytest.mark.parametrize("path", ["history", "settings", "jobs", "runs/1"])
+@pytest.mark.parametrize("path", ["history", "settings", "jobs", "runs/1", "runs/1/failures/report"])
 def test_admin_reads_require_login(web, path):
     assert web.get("/api/admin/" + path).status_code == 401
 
@@ -36,6 +36,23 @@ def test_admin_reads_require_login(web, path):
 def test_admin_mutations_require_login(web):
     assert web.put("/api/admin/settings", json={"settings": {}, "expected_revision": 1}).status_code == 401
     assert web.post("/api/admin/jobs", json={"expected_revision": 1}).status_code == 401
+
+
+def test_failure_report_download(web, monkeypatch):
+    headers = sign_in(web)
+    calls = []
+    monkeypatch.setattr(web_admin, "render_report", lambda db, run_id: (calls.append(run_id) or "# Failed cases\n", 2))
+    response = web.get("/api/admin/runs/7/failures/report", headers=headers)
+    assert response.status_code == 200
+    assert calls == [7]
+    assert response.text == "# Failed cases\n"
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert 'golden_run_7_failures.md' in response.headers["content-disposition"]
+    assert response.headers["cache-control"] == "no-store"
+    def missing(*args):
+        raise ValueError("missing")
+    monkeypatch.setattr(web_admin, "render_report", missing)
+    assert web.get("/api/admin/runs/999/failures/report", headers=headers).status_code == 404
 
 
 def test_login_logout_and_expiration(web):

@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.eval.results_reader import read_history, read_results
+from src.eval.failure_report import render_report
 from api.ask_ui import ask_view, answer_details_view
 from src.admin_auth import authenticate_admin
 from api.admin_settings import settings_view
@@ -141,6 +142,17 @@ def golden_view(path, runs):
         st.info("This run has no question results.")
         return
     st.subheader("Question results")
+    failed_count = sum(not r["pass_fail"] for r in rows)
+    if failed_count:
+        report, _ = render_report(Path(path), selected)
+        st.download_button(
+            f"Export failed cases ({failed_count})", report,
+            file_name=f"golden_run_{selected}_failures.md", mime="text/markdown",
+            key=f"failure_report_{selected}",
+        )
+        st.caption("Downloads all failed cases in this run with expectations, answers, judge explanations and evidence. Search filters do not affect this report.")
+    else:
+        st.caption("No failed cases to export for this run.")
     status = st.radio("Show", ["Failed", "All", "Passed"], horizontal=True)
     search = st.text_input("Search questions, answers or judge reasoning", placeholder="Question ID, topic or record identifier")
     types = sorted({r.get("evaluation_type", "unknown") for r in rows})

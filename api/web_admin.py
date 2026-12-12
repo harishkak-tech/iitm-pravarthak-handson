@@ -8,11 +8,13 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 
 from src.admin_auth import authenticate_admin
 from src.eval.jobs import latest_jobs, start_job
 from src.eval.results_reader import read_history, read_results
+from src.eval.failure_report import render_report
 from src.pipeline.settings import Settings
 from src.settings_store import ROOT, SettingsConflict, save_settings, settings_database, settings_record
 
@@ -86,6 +88,22 @@ def results(run_id: int, golden: bool = True):
         return read_results(results_database(), run_id, golden=golden)
     except FileNotFoundError:
         return []
+
+
+@router.get("/runs/{run_id}/failures/report", dependencies=[Depends(require_admin)])
+def failure_report(run_id: int):
+    if run_id < 1:
+        raise HTTPException(422, "Run ID must be positive.")
+    try:
+        report, _ = render_report(results_database(), run_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Saved golden run was not found or cannot be read.") from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "Could not read the saved results database.") from exc
+    return Response(report, media_type="text/markdown", headers={
+        "Content-Disposition": f'attachment; filename="golden_run_{run_id}_failures.md"',
+        "Cache-Control": "no-store",
+    })
 
 
 def serialize_record(record):

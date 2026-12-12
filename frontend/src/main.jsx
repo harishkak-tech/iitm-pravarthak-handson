@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Markdown from 'react-markdown';
-import { request, publicAnswer } from './api.js';
+import { request, publicAnswer, downloadFailureReport } from './api.js';
 import './styles.css';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
@@ -183,6 +183,7 @@ function SavedRunDetails({ run }) {
 }
 
 function RunBrowser({ runs, golden, token, onError }) {
+  const [exporting, setExporting] = useState(false);
   const [selected, setSelected] = useState('');
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState('');
@@ -202,6 +203,12 @@ function RunBrowser({ runs, golden, token, onError }) {
   return <div className="card"><h3>Run history</h3><div className="table-wrap"><table><thead><tr><th>Run</th><th>Started</th><th>Model</th><th>Pass rate</th></tr></thead><tbody>{runs.map(item => <tr key={item.id}><td>{item.id}</td><td>{item.started_at}</td><td>{item.model}</td><td>{item.summary ? `${((item.summary.pass_rate || 0) * 100).toFixed(1)}%` : '—'}</td></tr>)}</tbody></table></div>
     <label htmlFor={`run-${golden}`}>Inspect run</label><select id={`run-${golden}`} value={runId} onChange={e => setSelected(e.target.value)}>{runs.map(item => <option key={item.id} value={item.id}>Run {item.id} · {item.model} · {item.started_at}</option>)}</select>
     {golden && run && <SavedRunDetails key={run.id} run={run} />}
+    {golden && <div className="actions"><button disabled={loading || exporting || !rows.some(row => !row.pass_fail)} onClick={async () => {
+      setExporting(true);
+      try { await downloadFailureReport(runId, token); } catch (err) { onError(err); }
+      finally { setExporting(false); }
+    }}>{exporting ? 'Exporting…' : `Export failed cases (${loading ? '…' : rows.filter(row => !row.pass_fail).length})`}</button>
+      <span>Markdown report with all failed cases in this run, including answers, judge explanations and evidence.</span></div>}
     <details><summary>Full saved run JSON</summary><Json value={run} /></details>
     <label htmlFor={`search-${golden}`}>Search questions, answers or judge reasoning</label><input id={`search-${golden}`} value={search} onChange={e => setSearch(e.target.value)} />
     {golden && <><label htmlFor="result-status">Result status</label><select id="result-status" value={status} onChange={e => setStatus(e.target.value)}>{['All', 'Failed', 'Passed'].map(item => <option key={item}>{item}</option>)}</select></>}

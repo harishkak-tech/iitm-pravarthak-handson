@@ -1,4 +1,4 @@
-"""Ingest the styled PDF policy corpus into Qdrant.
+"""Ingest the searchable PDF policy corpus into Qdrant.
 
 Examples:
     python scripts/ingest_qdrant.py

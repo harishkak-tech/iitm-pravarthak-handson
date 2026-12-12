@@ -1,4 +1,4 @@
-export async function request(path, { token, method = 'GET', body, signal } = {}) {
+export async function request(path, { token, method = 'GET', body, signal, asBlob = false } = {}) {
   const response = await fetch(`/api${path}`, {
     method, signal,
     headers: {
@@ -13,7 +13,19 @@ export async function request(path, { token, method = 'GET', body, signal } = {}
     error.status = response.status;
     throw error;
   }
-  return response.json();
+  return asBlob ? response.blob() : response.json();
+}
+
+export async function downloadFailureReport(runId, token) {
+  const blob = await request(`/admin/runs/${runId}/failures/report`, { token, asBlob: true });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `golden_run_${runId}_failures.md`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function publicAnswer(answer) {
