@@ -22,6 +22,19 @@ def client_factory(monkeypatch):
     pipeline.close_qdrant_clients()
 
 
+@pytest.mark.parametrize("provider,key", [("oci", "OCI_QDRANT_URL"), ("remote", "QDRANT_URL")])
+def test_logged_endpoint_matches_client_without_credentials(client_factory, monkeypatch, provider, key):
+    settings = RagSettings()
+    settings.qdrant.provider = provider
+    url = "http://user:secret@10.0.0.158:6333/private?token=hidden#fragment"
+    monkeypatch.setenv(key, url)
+    pipeline.get_qdrant_client(settings)
+    assert client_factory.call_args.kwargs["url"] == url
+    assert pipeline.qdrant_log_context(settings) == (
+        f"Qdrant provider={provider} env={key} url=http://10.0.0.158:6333"
+    )
+
+
 def test_concurrent_queries_share_one_client_with_keepalive(client_factory):
     settings = RagSettings()
     with ThreadPoolExecutor(max_workers=8) as workers:

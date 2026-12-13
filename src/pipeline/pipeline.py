@@ -24,6 +24,7 @@ import os
 import re
 import time
 import uuid
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -699,6 +700,36 @@ def close_qdrant_clients() -> None:
 atexit.register(close_qdrant_clients)
 
 
+def _qdrant_endpoint(rag: RagSettings) -> tuple[str, str]:
+    q = rag.qdrant
+    key = q.oci_url_env_var if q.provider == "oci" else q.url_env_var
+    url = os.getenv(key)
+    if not url:
+        raise RuntimeError(
+            f"{key} is required for Qdrant provider '{q.provider}'. Configure the server before "
+            "running ingestion or retrieval."
+        )
+    return key, url
+
+
+def qdrant_log_context(rag: RagSettings) -> str:
+    """Include only the origin, never userinfo, path, query or fragment."""
+    key, url = _qdrant_endpoint(rag)
+    try:
+        parts = urlsplit(url if "://" in url else "//" + url)
+        host = parts.hostname
+        if not host or parts.scheme not in ("", "http", "https"):
+            raise ValueError
+        origin = f"[{host}]" if ":" in host else host
+        if parts.scheme:
+            origin = f"{parts.scheme}://{origin}"
+        if parts.port is not None:
+            origin += f":{parts.port}"
+    except ValueError:
+        origin = "<invalid URL>"
+    return f"Qdrant provider={rag.qdrant.provider} env={key} url={origin}"
+
+
 def get_qdrant_client(rag_settings: RagSettings | None = None) -> Any:
     """Borrow a process-owned client; callers must not close it per operation."""
     try:
@@ -708,17 +739,11 @@ def get_qdrant_client(rag_settings: RagSettings | None = None) -> Any:
             "Qdrant support requires qdrant-client. Install dependencies before indexing."
         ) from exc
 
-    qdrant_settings = (rag_settings or load_settings().rag).qdrant
-    url_env_var = (qdrant_settings.oci_url_env_var if qdrant_settings.provider == "oci"
-                   else qdrant_settings.url_env_var)
+    rag = rag_settings or load_settings().rag
+    qdrant_settings = rag.qdrant
+    _, url = _qdrant_endpoint(rag)
     api_key_env_var = (qdrant_settings.oci_api_key_env_var if qdrant_settings.provider == "oci"
                        else qdrant_settings.api_key_env_var)
-    url = os.getenv(url_env_var)
-    if not url:
-        raise RuntimeError(
-            f"{url_env_var} is required for Qdrant provider '{qdrant_settings.provider}'. Configure the server before "
-            "running ingestion or retrieval."
-        )
     api_key = os.getenv(api_key_env_var) or None
     # Include resolved credentials and endpoint so OCI/remote switches cannot
     # accidentally reuse a client connected to a different server/account.

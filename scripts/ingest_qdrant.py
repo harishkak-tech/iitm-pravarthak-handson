@@ -16,9 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.pipeline.pipeline import get_index, index_corpus_in_qdrant
+from src.pipeline.pipeline import get_index, index_corpus_in_qdrant, qdrant_log_context
 from src.pipeline.lifecycle import snapshot_version
-from src.pipeline.settings import Settings
+from src.pipeline.logging_config import get_logger
 from src.settings_store import load_settings
 
 
@@ -32,6 +32,9 @@ def main() -> None:
         rag_settings = rag_settings.model_copy(deep=True)
         rag_settings.corpus.directory = args.corpus_dir
     collection_name = args.collection or rag_settings.collection_name()
+    destination = f"{qdrant_log_context(rag_settings)} collection={collection_name}"
+    get_logger().info(destination)
+    print(destination, flush=True)
 
     count = index_corpus_in_qdrant(
         rag_settings.corpus.directory,
