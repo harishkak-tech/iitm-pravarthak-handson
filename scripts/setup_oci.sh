@@ -25,6 +25,16 @@ email=${1:-}
 if [[ -z $email ]]; then read -rp "Let's Encrypt contact email: " email; fi
 [[ $email == ?*@?*.?* ]] || fail "Enter a valid email."
 sudo -v
+# Start the packaged launcher under systemd, then run the venv as opc.
+# Check the same execution context before replacing the running service.
+launcher=(/usr/bin/env "$root/.venv312/bin/python")
+probe="rag-preflight-$$"
+if ! sudo systemd-run --unit="$probe" --wait --pipe --collect \
+    --uid=opc --working-directory="$root" --setenv="RAG_HOME=$root" \
+    "${launcher[@]}" -c 'from dotenv import load_dotenv; load_dotenv(".env"); import uvicorn; from api.main import app'; then
+    sudo journalctl -u "$probe" -n 15 --no-pager || true
+    fail "Service preflight failed. Check sudo ausearch -m AVC -ts recent and the permissions on $root/.venv312/bin/python."
+fi
 sudo dnf install -y nginx policycoreutils python3.12
 sudo systemctl is-active --quiet firewalld || fail "Expected firewalld to be active."
 if [[ $(getenforce) != Disabled ]]; then
@@ -58,7 +68,7 @@ WorkingDirectory=$root
 Environment="RAG_HOME=$root"
 Environment=PYTHONUNBUFFERED=1
 # Load .env as opc so the system manager need not read user_home_t files.
-ExecStart=$root/.venv312/bin/python -m uvicorn api.main:app --env-file .env --host 127.0.0.1 --port 8000
+ExecStart=/usr/bin/env "$root/.venv312/bin/python" -m uvicorn api.main:app --env-file .env --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=5
 
@@ -79,9 +89,17 @@ if ! sudo systemctl is-active --quiet "$service"; then
     fi
 fi
 sudo systemctl enable "$service"
+if sudo systemctl is-failed --quiet "$service"; then
+    sudo systemctl reset-failed "$service"
+fi
 sudo systemctl restart "$service"
 for i in {1..60}; do
     if curl -fsS --max-time 3 http://127.0.0.1:8000/health >/dev/null 2>&1; then break; fi
+    if [[ $(sudo systemctl show "$service" -p ExecMainStatus --value) == 203 ]]; then
+        sudo systemctl stop "$service"
+        sudo journalctl -u "$service" -n 12 --no-pager
+        fail "systemd could not execute the service. Check sudo ausearch -m AVC -ts recent."
+    fi
     sleep 2
 done
 curl -fsS --max-time 5 http://127.0.0.1:8000/health || {
