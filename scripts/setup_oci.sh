@@ -11,7 +11,13 @@ cert=/opt/rag-certbot/bin/certbot
 webroot=/var/www/rag-acme
 fail() { echo "$*" >&2; exit 1; }
 [[ $(id -un) == opc ]] || fail "Run as opc, without sudo. The script uses sudo when needed."
-[[ -x .venv312/bin/python && -f api/main.py && -f .env ]] || fail "Check .venv312, api/main.py and .env in $root."
+[[ -x .venv312/bin/python && -f api/main.py && -f .env && -r .env ]] || fail "Check .venv312, api/main.py and readable .env in $root."
+# Test with only the file-based settings available after reboot.
+env -i HOME="$HOME" PATH="$PATH" RAG_HOME="$root" .venv312/bin/python - <<'PY'
+from dotenv import load_dotenv
+load_dotenv(".env")
+from api.main import app
+PY
 if [[ ! -s frontend/dist/index.html ]]; then
     (cd frontend && npm ci && npm run build)
 fi
@@ -51,8 +57,8 @@ User=opc
 WorkingDirectory=$root
 Environment="RAG_HOME=$root"
 Environment=PYTHONUNBUFFERED=1
-EnvironmentFile=$root/.env
-ExecStart=$root/.venv312/bin/python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+# Load .env as opc so the system manager need not read user_home_t files.
+ExecStart=$root/.venv312/bin/python -m uvicorn api.main:app --env-file .env --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=5
 
