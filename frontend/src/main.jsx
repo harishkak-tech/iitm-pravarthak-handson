@@ -339,8 +339,10 @@ function RunBrowser({ runs, golden, token, onError }) {
     <RunHistory runs={runs} golden={golden} />
     <label htmlFor={`run-${golden}`}>Inspect run</label><select id={`run-${golden}`} value={runId} onChange={e => setSelected(e.target.value)}>{runs.map(item => <option key={item.id} value={item.id}>Run {item.id} · {item.model} · {item.started_at}</option>)}</select>
     {golden && run && subsetLabel(run) && <p>Recurring failures{subsetLabel(run)}. Scores cover this subset only.</p>}
-    {golden && run && <SavedRunDetails key={run.id} run={run} />}
-    {golden && run && <FailureExport key={runId} runId={runId} token={token} onError={onError} />}
+    {golden && run && <React.Fragment key={runId}>
+      <SavedRunDetails run={run} />
+      <FailureExport runId={runId} token={token} onError={onError} />
+    </React.Fragment>}
     <details><summary>Full saved run JSON</summary><Json value={run} /></details>
     <label htmlFor={`search-${golden}`}>Search questions, answers or judge reasoning</label><input id={`search-${golden}`} value={search} onChange={e => setSearch(e.target.value)} />
     {golden && <><label htmlFor="result-status">Result status</label><select id="result-status" value={status} onChange={e => setStatus(e.target.value)}>{['All', 'Failed', 'Passed'].map(item => <option key={item}>{item}</option>)}</select></>}
