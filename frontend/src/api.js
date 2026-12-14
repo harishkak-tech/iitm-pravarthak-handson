@@ -18,14 +18,10 @@ export async function request(path, { token, method = 'GET', body, signal, asBlo
 
 export async function downloadFailureReport(runId, token) {
   const blob = await request(`/admin/runs/${runId}/failures/report`, { token, asBlob: true });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `golden_run_${runId}_failures.md`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (!blob.size || !/^text\/markdown(?:;|$)/i.test(blob.type)) {
+    throw new Error('Expected a Markdown report. Check the API deployment and sign in again.');
+  }
+  return blob;
 }
 
 export function publicAnswer(answer) {

@@ -182,8 +182,37 @@ function SavedRunDetails({ run }) {
   </section>;
 }
 
-function RunBrowser({ runs, golden, token, onError }) {
+function FailureExport({ runId, token, onError }) {
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
+  const filename = `golden_run_${runId}_failures.md`;
+  useEffect(() => {
+    if (url) return () => URL.revokeObjectURL(url);
+  }, [url]);
+  const link = React.useRef(null);
+  useEffect(() => { if (url) link.current?.click(); }, [url]);
+  async function prepare() {
+    setError('');
+    setExporting(true);
+    try {
+      const blob = await downloadFailureReport(runId, token);
+      setUrl(URL.createObjectURL(blob));
+    } catch (err) {
+      setError(err.message);
+      if (err.status === 401) onError(err);
+    } finally { setExporting(false); }
+  }
+  return <div className="actions">
+    <button type="button" disabled={exporting} onClick={prepare}>
+      {exporting ? 'Preparing report...' : 'Export failed cases'}
+    </button>
+    {url && <a ref={link} href={url} download={filename}>Download {filename}</a>}
+    {error && <span role="alert">{error}</span>}
+  </div>;
+}
+
+function RunBrowser({ runs, golden, token, onError }) {
   const [selected, setSelected] = useState('');
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState('');
@@ -203,12 +232,7 @@ function RunBrowser({ runs, golden, token, onError }) {
   return <div className="card"><h3>Run history</h3><div className="table-wrap"><table><thead><tr><th>Run</th><th>Started</th><th>Model</th><th>Pass rate</th></tr></thead><tbody>{runs.map(item => <tr key={item.id}><td>{item.id}</td><td>{item.started_at}</td><td>{item.model}</td><td>{item.summary ? `${((item.summary.pass_rate || 0) * 100).toFixed(1)}%` : '—'}</td></tr>)}</tbody></table></div>
     <label htmlFor={`run-${golden}`}>Inspect run</label><select id={`run-${golden}`} value={runId} onChange={e => setSelected(e.target.value)}>{runs.map(item => <option key={item.id} value={item.id}>Run {item.id} · {item.model} · {item.started_at}</option>)}</select>
     {golden && run && <SavedRunDetails key={run.id} run={run} />}
-    {golden && <div className="actions"><button disabled={loading || exporting || !rows.some(row => !row.pass_fail)} onClick={async () => {
-      setExporting(true);
-      try { await downloadFailureReport(runId, token); } catch (err) { onError(err); }
-      finally { setExporting(false); }
-    }}>{exporting ? 'Exporting…' : `Export failed cases (${loading ? '…' : rows.filter(row => !row.pass_fail).length})`}</button>
-      <span>Markdown report with all failed cases in this run, including answers, judge explanations and evidence.</span></div>}
+    {golden && run && <FailureExport key={runId} runId={runId} token={token} onError={onError} />}
     <details><summary>Full saved run JSON</summary><Json value={run} /></details>
     <label htmlFor={`search-${golden}`}>Search questions, answers or judge reasoning</label><input id={`search-${golden}`} value={search} onChange={e => setSearch(e.target.value)} />
     {golden && <><label htmlFor="result-status">Result status</label><select id="result-status" value={status} onChange={e => setStatus(e.target.value)}>{['All', 'Failed', 'Passed'].map(item => <option key={item}>{item}</option>)}</select></>}
