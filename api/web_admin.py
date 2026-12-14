@@ -9,10 +9,11 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, PositiveInt, ValidationError
 
 from src.admin_auth import authenticate_admin
 from src.eval.jobs import latest_jobs, start_job
+from src.eval.recurring import recurring_failures
 from src.eval.results_reader import read_history, read_results
 from src.eval.failure_report import render_report
 from src.pipeline.settings import Settings
@@ -133,6 +134,45 @@ def update_settings(value: SettingsUpdate):
 @router.get("/jobs", dependencies=[Depends(require_admin)])
 def jobs():
     return latest_jobs(settings_database())
+
+
+class RecurringSelection(BaseModel):
+    run_ids: list[PositiveInt] = Field(min_length=2, max_length=20)
+    expected_revision: int = Field(ge=1)
+
+
+def select_failures(value: RecurringSelection):
+    record = settings_record()
+    if record["revision"] != value.expected_revision:
+        raise HTTPException(409, "Saved settings changed. Reload settings and preview again.")
+    golden = record["settings"].golden
+    try:
+        return recurring_failures(results_database(), ROOT / golden.golden_path,
+                                  value.run_ids, golden.question_limit)
+    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(400, "Check the saved golden set and choose distinct, available runs.") from exc
+
+
+@router.post("/jobs/recurring/preview", dependencies=[Depends(require_admin)])
+def preview_recurring(value: RecurringSelection):
+    return select_failures(value).preview()
+
+
+class RecurringLaunch(RecurringSelection):
+    fingerprint: str = Field(min_length=64, max_length=64)
+
+
+@router.post("/jobs/recurring", dependencies=[Depends(require_admin)])
+def launch_recurring(value: RecurringLaunch):
+    subset = select_failures(value)
+    if subset.preview()["fingerprint"] != value.fingerprint:
+        raise HTTPException(409, "The selection changed. Preview again.")
+    try:
+        return {"id": start_job(expected_revision=value.expected_revision, subset=subset)}
+    except SettingsConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 class Launch(BaseModel):

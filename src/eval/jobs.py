@@ -80,7 +80,7 @@ def get_job(db_path, job_id):
     return dict(row)
 
 
-def start_job(*, db_path=None, expected_revision=None, artifacts_root=None) -> str:
+def start_job(*, db_path=None, expected_revision=None, artifacts_root=None, subset=None) -> str:
     path = (Path(db_path) if db_path is not None else settings_database()).resolve()
     settings_record(path)
     latest_jobs(path)
@@ -96,6 +96,12 @@ def start_job(*, db_path=None, expected_revision=None, artifacts_root=None) -> s
         corpus_dir = ROOT / settings.rag.corpus.directory
         if not golden_path.is_file() or not corpus_dir.is_dir():
             raise ValueError("The saved golden-set file and corpus directory must exist before launching.")
+        if subset is not None:
+            if not subset.entries:
+                raise ValueError("No recurring failures match the saved golden set.")
+            sources = "-".join(map(str, subset.run_ids))
+            settings.golden.golden_path = (artifacts / f"recurring-{sources}.jsonl").resolve()
+            payload = settings.model_dump_json()
         try:
             con.execute("INSERT INTO admin_golden_jobs "
                         "(id,status,settings_revision,settings_json,created_at,heartbeat_at,artifacts_dir) "
@@ -105,6 +111,8 @@ def start_job(*, db_path=None, expected_revision=None, artifacts_root=None) -> s
             raise ValueError("A golden-set evaluation is already queued or running.") from exc
     try:
         artifacts.mkdir(parents=True, exist_ok=True)
+        if subset is not None:
+            settings.golden.golden_path.write_text(subset.content, encoding="utf-8")
         env = os.environ.copy()
         env["APP_SETTINGS_DB"] = str(path)
         env["APP_SETTINGS_JOB_ID"] = job_id

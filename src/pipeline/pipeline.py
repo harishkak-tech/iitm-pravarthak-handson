@@ -53,6 +53,7 @@ from ..settings_store import load_settings
 log = get_logger()
 
 RATES = {
+    "gpt-5.4-mini": (0.75, 4.50),
     "gpt-5-mini": (0.25, 2.00),
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
@@ -71,8 +72,8 @@ DEFAULT_MAX_CONTEXT_CHARS = _default_rag_settings.retrieval.max_context_chars
 DEFAULT_MODEL = _default_rag_settings.generation.model
 DEFAULT_QDRANT_COLLECTION = _default_rag_settings.collection_name()
 
-PRICE_INPUT_PER_1M = {"gpt-4o-mini": 0.15, "gpt-4o": 2.50, "gpt-5-mini": 0.25}
-PRICE_OUTPUT_PER_1M = {"gpt-4o-mini": 0.60, "gpt-4o": 10.00, "gpt-5-mini": 2.00}
+PRICE_INPUT_PER_1M = {name: rates[0] for name, rates in RATES.items()}
+PRICE_OUTPUT_PER_1M = {name: rates[1] for name, rates in RATES.items()}
 
 DEFAULT_SYSTEM = _default_rag_settings.generation.system_prompt
 

@@ -89,6 +89,59 @@ def test_job_launch_uses_saved_revision(web, monkeypatch):
     assert called == [{"expected_revision": 7}]
 
 
+def test_recurring_failure_preview_and_snapshot(web, tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from unittest.mock import Mock
+    from src.eval import jobs
+    from src.eval.store import SCHEMA
+    from src.settings_store import settings_record, save_settings
+
+    headers = sign_in(web)
+    path = web_admin.results_database()
+    golden = tmp_path / "cases.jsonl"
+    entries = [dict(id=key, question=key, expected_behavior="yes", answerability="answerable",
+                    evaluation_type="retrieval") for key in ("z", "a", "passed", "missing", "changed")]
+    golden.write_text("".join(json.dumps(row) + "\n" for row in entries), encoding="utf-8")
+    settings = settings_record()["settings"]
+    settings.golden.golden_path = golden
+    settings.rag.corpus.directory = tmp_path
+    settings.golden.question_limit = 1
+    save_settings(settings, expected_revision=1)
+    with sqlite3.connect(path) as con:
+        con.executescript(SCHEMA)
+        for run in (9, 10):
+            con.execute("INSERT INTO golden_runs VALUES (?, '', '', '', '', '', NULL, '{}','{}','{}')", (run,))
+            for row in entries:
+                key = row["id"]
+                if key == "missing" and run == 9:
+                    continue
+                expected = "old" if key == "changed" else "yes"
+                con.execute("INSERT INTO golden_results VALUES (NULL, ?, ?, ?, '', ?, ?)",
+                            (run, key, key, int(key == "passed" and run == 10),
+                             json.dumps({"expected_behavior": expected})))
+    url = "/api/admin/jobs/recurring"
+    body = {"expected_revision": 2, "run_ids": [10, 9]}
+    assert web.post(url + "/preview", json=body).status_code == 401
+    def preview(**kwargs):
+        return web.post(url + "/preview", json={**body, **kwargs}, headers=headers)
+    assert preview(run_ids=[9, 9]).status_code == 400
+    assert preview(expected_revision=1).status_code == 409
+    data = preview().json()
+    assert (data["count"], data["matched"], data["excluded"]) == (1, 2, 1)
+    assert data["questions"] == [{"id": "z", "question": "z"}]
+    monkeypatch.setattr(jobs.subprocess, "Popen", Mock(return_value=Mock(pid=123)))
+    monkeypatch.setattr(web_admin, "start_job", lambda **kw: jobs.start_job(artifacts_root=tmp_path, **kw))
+    body["fingerprint"] = "0" * 64
+    assert web.post(url, json=body, headers=headers).status_code == 409
+    body["fingerprint"] = data["fingerprint"]
+    job_id = web.post(url, json=body, headers=headers).json()["id"]
+    snapshot = tmp_path / job_id / "recurring-9-10.jsonl"
+    assert json.loads(snapshot.read_text()) == entries[0]
+    assert settings_record()["settings"].golden.golden_path == golden
+    assert json.loads(jobs.get_job(path, job_id)["settings_json"])["golden"]["golden_path"] == str(snapshot)
+
+
 def test_login_attempts_are_limited(web):
     for _ in range(5):
         assert web.post("/api/admin/login", json={"username": "admin", "password": "wrong"}).status_code == 401

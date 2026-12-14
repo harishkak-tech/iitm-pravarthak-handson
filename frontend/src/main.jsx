@@ -115,6 +115,9 @@ function Admin({ token, answer, onExpired }) {
       <p>Changes to corpus, chunking, embeddings or collection require re-ingestion before evaluation.</p>
       <div className="actions"><button disabled={busy} value="save">Save settings</button><button disabled={busy || activeJob} value="launch">Save and run golden set</button></div>
       </form>
+      <RecurringFailures key={record.revision} runs={history.golden_runs} revision={record.revision}
+        call={call} onError={handleError} refresh={refresh}
+        dirty={JSON.stringify(draft) !== JSON.stringify(record.settings)} blocked={busy || activeJob} />
     </> : <p>Loading settings…</p>}
       <h3>Evaluation jobs</h3>{!jobs.length && <p>No evaluations launched yet.</p>}{jobs.map(job => <details key={job.id} open={job === jobs[0]}><summary>{job.status} · {job.id.slice(0, 8)} · revision {job.settings_revision}</summary>
         <p>{job.completed_questions} / {job.total_questions} questions · Run {job.run_id || 'pending'}</p>{job.total_questions > 0 && <progress value={job.completed_questions} max={job.total_questions} />}{job.error && <p className="error">{job.error}</p>}<Json value={job} /></details>)}
@@ -212,6 +215,57 @@ function FailureExport({ runId, token, onError }) {
   </div>;
 }
 
+function subsetLabel(run) {
+  const match = run.golden_path?.match(/recurring-([0-9-]+)\.jsonl$/);
+  return match ? ` · Subset from runs ${match[1].split('-').join(', ')}` : '';
+}
+
+function RecurringFailures({ runs, revision, call, onError, refresh, dirty, blocked }) {
+  const [ids, setIds] = useState([]);
+  const [preview, setPreview] = useState(null);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState('');
+  async function submit(launch) {
+    setPending(true);
+    setNotice('');
+    try {
+      const body = { run_ids: ids, expected_revision: revision };
+      if (launch) body.fingerprint = preview.fingerprint;
+      const result = await call(launch ? '/jobs/recurring' : '/jobs/recurring/preview', { method: 'POST', body });
+      if (launch) {
+        setNotice(`Started a separate evaluation of ${preview.count} questions. Track it under Evaluation jobs.`);
+        setPreview(null);
+        await refresh();
+      } else setPreview(result);
+    } catch (err) {
+      setPreview(null);
+      if (err.status === 401) onError(err);
+      else setNotice(err.message);
+    } finally { setPending(false); }
+  }
+  return <details>
+    <summary>Rerun recurring failures</summary>
+    <p>Choose at least two runs. Only questions that failed in every selected run and still match the saved question and answer key will run.</p>
+    {dirty && <p>Save your settings before selecting runs.</p>}
+    <div className="settings" style={{maxHeight: 230, overflow: 'auto'}}>
+      {runs.map(run => <label key={run.id}>
+        <input type="checkbox" checked={ids.includes(run.id)} disabled={dirty || pending || (ids.length >= 20 && !ids.includes(run.id))}
+          onChange={e => {
+            setIds(e.target.checked ? [...ids, run.id] : ids.filter(id => id !== run.id));
+            setPreview(null); setNotice('');
+          }} /> Run {run.id}{subsetLabel(run)} · {run.summary?.total ?? '?'} questions · {run.model}
+      </label>)}
+    </div>
+    <div className="actions">
+      <button type="button" className="quiet" disabled={dirty || pending || ids.length < 2} onClick={() => submit(false)}>Preview questions ({ids.length} runs)</button>
+      {preview?.count > 0 && <button type="button" disabled={dirty || pending || blocked} onClick={() => submit(true)}>Run {preview.count} recurring failures</button>}
+    </div>
+    {preview && <p role="status">{preview.matched} matching failures. {preview.count} selected after applying the saved question limit. {preview.excluded} removed or changed in the saved golden set.</p>}
+    {preview?.count > 0 && <details><summary>Selected questions</summary><ol>{preview.questions.map(q => <li key={q.id}>{q.id} · {q.question}</li>)}</ol></details>}
+    <p role="status">{pending ? 'Working…' : notice}</p>
+  </details>;
+}
+
 function RunBrowser({ runs, golden, token, onError }) {
   const [selected, setSelected] = useState('');
   const [rows, setRows] = useState([]);
@@ -231,6 +285,7 @@ function RunBrowser({ runs, golden, token, onError }) {
   const filtered = rows.filter(row => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()) && (!golden || status === 'All' || Boolean(row.pass_fail) === (status === 'Passed')));
   return <div className="card"><h3>Run history</h3><div className="table-wrap"><table><thead><tr><th>Run</th><th>Started</th><th>Model</th><th>Pass rate</th></tr></thead><tbody>{runs.map(item => <tr key={item.id}><td>{item.id}</td><td>{item.started_at}</td><td>{item.model}</td><td>{item.summary ? `${((item.summary.pass_rate || 0) * 100).toFixed(1)}%` : '—'}</td></tr>)}</tbody></table></div>
     <label htmlFor={`run-${golden}`}>Inspect run</label><select id={`run-${golden}`} value={runId} onChange={e => setSelected(e.target.value)}>{runs.map(item => <option key={item.id} value={item.id}>Run {item.id} · {item.model} · {item.started_at}</option>)}</select>
+    {golden && run && subsetLabel(run) && <p>Recurring failures{subsetLabel(run)}. Scores cover this subset only.</p>}
     {golden && run && <SavedRunDetails key={run.id} run={run} />}
     {golden && run && <FailureExport key={runId} runId={runId} token={token} onError={onError} />}
     <details><summary>Full saved run JSON</summary><Json value={run} /></details>
