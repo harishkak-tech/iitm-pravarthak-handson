@@ -80,7 +80,7 @@ def get_job(db_path, job_id):
     return dict(row)
 
 
-def start_job(*, db_path=None, expected_revision=None, artifacts_root=None, subset=None) -> str:
+def start_job(*, db_path=None, expected_revision=None, artifacts_root=None, subset=None, rejudge_id=None) -> str:
     path = (Path(db_path) if db_path is not None else settings_database()).resolve()
     settings_record(path)
     latest_jobs(path)
@@ -94,7 +94,7 @@ def start_job(*, db_path=None, expected_revision=None, artifacts_root=None, subs
         settings = Settings.model_validate_json(payload)
         golden_path = ROOT / settings.golden.golden_path
         corpus_dir = ROOT / settings.rag.corpus.directory
-        if not golden_path.is_file() or not corpus_dir.is_dir():
+        if rejudge_id is None and (not golden_path.is_file() or not corpus_dir.is_dir()):
             raise ValueError("The saved golden-set file and corpus directory must exist before launching.")
         if subset is not None:
             if not subset.entries:
@@ -104,9 +104,9 @@ def start_job(*, db_path=None, expected_revision=None, artifacts_root=None, subs
             payload = settings.model_dump_json()
         try:
             con.execute("INSERT INTO admin_golden_jobs "
-                        "(id,status,settings_revision,settings_json,created_at,heartbeat_at,artifacts_dir) "
-                        "VALUES (?,'queued',?,?,?,?,?)",
-                        (job_id, revision, payload, now(), now(), str(artifacts.resolve())))
+                        "(id,status,settings_revision,settings_json,created_at,heartbeat_at,artifacts_dir,run_id) "
+                        "VALUES (?,'queued',?,?,?,?,?,?)",
+                        (job_id, revision, payload, now(), now(), str(artifacts.resolve()), rejudge_id))
         except sqlite3.IntegrityError as exc:
             raise ValueError("A golden-set evaluation is already queued or running.") from exc
     try:
@@ -160,6 +160,13 @@ def execute_job(db_path, job_id, runner=None) -> int:
 
         def progress(completed, total):
             _update(path, job_id, completed_questions=completed, total_questions=total, heartbeat_at=now())
+
+        if job["run_id"] is not None:
+            from src.eval.rejudge import rejudge
+            results = Path(os.getenv("APP_RESULTS_DB", str(ROOT / "results.db"))).resolve()
+            asyncio.run(rejudge(results, job["run_id"], settings, progress))
+            _update(path, job_id, status="completed", finished_at=now(), heartbeat_at=now())
+            return 0
 
         artifacts = Path(job["artifacts_dir"])
         artifacts.mkdir(parents=True, exist_ok=True)

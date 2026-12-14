@@ -19,7 +19,7 @@ from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, Field
 
-from .judge import JudgeScore, judge_answer
+from .judge import JudgeScore, judge_answer, judge_context
 
 
 class GoldenEntry(BaseModel):
@@ -275,15 +275,11 @@ async def evaluate_golden_set(
     async def judge_one(entry: GoldenEntry, answer: Any) -> tuple[JudgeScore, float]:
         started = time.perf_counter()
         retrieved = getattr(answer, "evidence", getattr(answer, "retrieved", []))
-        cited_ids = getattr(answer, "citation_validation", {}).get("cited_ids", [])
-        if citation_grounding_enabled and cited_ids:
-            retrieved = [hit for hit in retrieved if hit["chunk_id"] in cited_ids]
         score = await judge_answer(
             question=entry.question,
             expected_behavior=entry.expected_behavior,
-            source_context="\n\n".join(
-                f"[{hit['chunk_id']}]\n{hit['text']}" for hit in retrieved
-            ),
+            source_context=judge_context(retrieved, getattr(answer, "citation_validation", {}),
+                                         citation_grounding_enabled),
             candidate_answer=getattr(answer, "content", getattr(answer, "text", str(answer))),
             answerability=entry.answerability,
             evaluation_type=entry.evaluation_type,

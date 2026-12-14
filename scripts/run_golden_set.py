@@ -32,7 +32,7 @@ from src.eval.golden import (
 )
 from src.pipeline.settings import Settings
 from src.settings_store import load_settings
-from src.eval.judge import JUDGE_MODEL, RUBRIC, JUDGE_TOOL, judge_rubric
+from src.eval.judge import judge_config
 from src.eval.store import save_golden_run
 from src.eval.rag_metrics import check_thresholds, compute_kpis, score_rows
 
@@ -70,14 +70,7 @@ async def _run(
 
     from src.pipeline.pipeline import ask_rag
 
-    judge_settings = {
-        "model": settings.evaluation.judge_model,
-        "use_fake": (settings.evaluation.judge_use_fake if settings.evaluation.judge_use_fake is not None else
-                     os.getenv("JUDGE_USE_FAKE", "0").lower() not in {"0", "false", "no"}),
-        "rubric": judge_rubric(settings.evaluation.citation_grounding_enabled),
-        "citation_grounding_enabled": settings.evaluation.citation_grounding_enabled,
-        "tool": JUDGE_TOOL,
-    }
+    judge_settings = judge_config(settings)
 
     async def answer_fn(question: str):
         return await ask_rag(question, rag_settings=settings.rag)
@@ -92,7 +85,7 @@ async def _run(
         max_entries=limit,
         batch_answer_fn=batch_answer_fn,
         batch_size=settings.golden.batch_size,
-        judge_options={"model": judge_settings["model"], "use_fake": judge_settings["use_fake"]},
+        judge_options={key: judge_settings[key] for key in ("model", "use_fake", "rubric")},
         progress_callback=progress_callback,
         citation_grounding_enabled=settings.evaluation.citation_grounding_enabled,
         judge_log_path=rows_out.parent / "judge_logs" / f"golden_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}.jsonl",

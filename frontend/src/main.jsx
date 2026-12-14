@@ -106,6 +106,16 @@ function Admin({ token, answer, onExpired }) {
     } catch (err) { handleError(err); }
     finally { setBusy(false); }
   }
+  async function rejudge(run) {
+    const model = record.settings.evaluation.judge_model;
+    if (!window.confirm(`Replace the scores and judge explanations for all ${run.summary.total} questions in Run ${run.id}? This cannot be undone. Saved judge settings (${model}) will apply. Live judging incurs API charges. Answers and evidence stay unchanged.`)) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      await call(`/runs/${run.id}/rejudge`, { method: 'POST', body: { expected_revision: record.revision } });
+      await refresh();
+    } catch (err) { handleError(err); }
+    finally { setBusy(false); }
+  }
   const activeJob = jobs.some(job => ['queued', 'running'].includes(job.status));
   return <section className="admin"><div className="section-title"><div><p className="eyebrow">ADMINISTRATION</p><h2>Workspace</h2></div><button className="quiet" onClick={() => refresh()}>Refresh results</button></div>
     <nav aria-label="Admin sections">{['Settings and runs', 'Golden evaluations', 'Pipeline runs', 'Answer diagnostics'].map(name => <button key={name} aria-pressed={tab === name} className={tab === name ? 'selected' : 'quiet'} onClick={() => setTab(name)}>{name}</button>)}</nav>
@@ -125,7 +135,9 @@ function Admin({ token, answer, onExpired }) {
       <h3>Evaluation jobs</h3>{!jobs.length && <p>No evaluations launched yet.</p>}{jobs.map(job => <details key={job.id} open={job === jobs[0]}><summary>{job.status} · {job.id.slice(0, 8)} · revision {job.settings_revision}</summary>
         <p>{job.completed_questions} / {job.total_questions} questions · Run {job.run_id || 'pending'}</p>{job.total_questions > 0 && <progress value={job.completed_questions} max={job.total_questions} />}{job.error && <p className="error">{job.error}</p>}<Json value={job} /></details>)}
     </div>}
-    {tab === 'Golden evaluations' && <RunBrowser runs={history.golden_runs} golden token={token} onError={handleError} />}
+    {tab === 'Golden evaluations' && <RunBrowser runs={history.golden_runs} golden token={token} onError={handleError}
+      rejudge={rejudge} blocked={busy || activeJob || !record} jobs={jobs}
+      dirty={record && JSON.stringify(draft) !== JSON.stringify(record.settings)} />}
     {tab === 'Pipeline runs' && <RunBrowser runs={history.runs} golden={false} token={token} onError={handleError} />}
     {tab === 'Answer diagnostics' && <div className="card"><h3>Latest answer diagnostics</h3>{answer ? <><Markdown>{answer.content}</Markdown><h4>Sources, retrieved chunks, evidence and citations</h4><Json value={answer} /></> : <p>Ask a question to inspect its evidence and diagnostics.</p>}</div>}
   </section>;
@@ -161,6 +173,16 @@ function SettingsEditor({ value, onChange, path = 'settings', schema, definition
     if (id === 'settings.golden.golden_path') return <GoldenSetPicker key={key} id={id} value={current} onChange={update} />;
     let field = schema?.properties?.[key] || {};
     if (field.$ref) field = definitions[field.$ref.split('/').at(-1)];
+    if (id === 'settings.golden.judge_system_prompt' || id === 'settings.golden.judge_citation_rubric') {
+      const citation = key === 'judge_citation_rubric';
+      return <div className="field" key={key}>
+        <label htmlFor={id}>{citation ? 'Judge citation rubric' : 'Judge system prompt'}</label>
+        <small>{citation ? 'Appended only when Evaluation → Citation grounding is enabled.' :
+          'The live judge scores accuracy, groundedness and format from 1 to 4. The offline judge ignores these prompts.'}</small>
+        <textarea id={id} rows={citation ? 6 : 12} required value={current} onChange={e => update(e.target.value)} />
+        <button type="button" disabled={current === field.default} onClick={() => update(field.default)}>Restore default</button>
+      </div>;
+    }
     const nullable = field.anyOf?.some(option => option.type === 'null');
     const base = nullable ? field.anyOf.find(option => option.type !== 'null') : field;
     if (current && typeof current === 'object' && !Array.isArray(current) && field.properties) return <details key={key}><summary>{label}</summary><SettingsEditor value={current} onChange={update} path={id} schema={field} definitions={definitions} /></details>;
@@ -205,7 +227,10 @@ function SavedRunDetails({ run }) {
     <h3>Settings used · Run {run.id}</h3><p>Saved snapshot from this evaluation.</p>
     <p>Golden set: {run.golden_path} · Corpus: {run.corpus_dir} · Question limit: {run.entry_limit ?? 'All'}</p>
     <div className="table-wrap"><table><thead><tr><th>Setting</th><th>Value</th></tr></thead><tbody>
-      {flatten({ settings: run.settings, judge: run.judge_settings }).map(([key, value]) => <tr key={key}><td>{key}</td><td>{value}</td></tr>)}
+      {flatten({ settings: run.settings, judge: run.judge_settings }).map(([key, value]) => <tr key={key}><td>{key}</td><td>
+        {['judge.rubric', 'settings.golden.judge_system_prompt', 'settings.golden.judge_citation_rubric'].includes(key)
+          ? <details><summary>View saved prompt</summary><pre>{JSON.parse(value)}</pre></details> : value}
+      </td></tr>)}
     </tbody></table></div>
     {run.summary?.rag_metrics?.mode && <details><summary>RAGAS metrics · {run.summary.rag_metrics.mode}</summary><Json value={run.summary.rag_metrics} /></details>}
   </section>;
@@ -318,28 +343,35 @@ function RunHistory({ runs, golden }) {
   </table></div>;
 }
 
-function RunBrowser({ runs, golden, token, onError }) {
+function RunBrowser({ runs, golden, token, onError, jobs, rejudge, blocked, dirty }) {
   const [selected, setSelected] = useState('');
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('All');
   const [loading, setLoading] = useState(false);
   const runId = selected || (runs[0]?.id ? String(runs[0].id) : '');
+  const run = runs.find(item => String(item.id) === runId);
+  const stamp = run?.judge_settings?.rejudged_at;
+  const job = jobs?.find(item => String(item.run_id) === runId);
   useEffect(() => {
     if (!runId) return;
     const controller = new AbortController();
     setRows([]); setLoading(true);
     request(`/admin/runs/${runId}?golden=${golden}`, { token, signal: controller.signal }).then(setRows).catch(err => { if (err.name !== 'AbortError') onError(err); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [runId, golden, token]);
+  }, [runId, golden, token, stamp]);
   if (!runs.length) return <div className="card"><p>No saved runs yet. Completed evaluations appear here automatically.</p></div>;
-  const run = runs.find(item => String(item.id) === runId);
   const filtered = rows.filter(row => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()) && (!golden || status === 'All' || Boolean(row.pass_fail) === (status === 'Passed')));
   return <div className="card"><h3>Run history</h3>
     <RunHistory runs={runs} golden={golden} />
     <label htmlFor={`run-${golden}`}>Inspect run</label><select id={`run-${golden}`} value={runId} onChange={e => setSelected(e.target.value)}>{runs.map(item => <option key={item.id} value={item.id}>Run {item.id} · {item.model} · {item.started_at}</option>)}</select>
     {golden && run && subsetLabel(run) && <p>Recurring failures{subsetLabel(run)}. Scores cover this subset only.</p>}
-    {golden && run && <React.Fragment key={runId}>
+    {golden && run && <React.Fragment key={`${runId}-${stamp || 'original'}`}>
+      <button type="button" disabled={blocked || dirty} onClick={() => rejudge(run)}>Re-evaluate with Judge</button>
+      <p>Uses saved judge settings and replaces scores for this run. {dirty && 'Save your settings first.'}</p>
+      {job && ['queued', 'running'].includes(job.status) && <p role="status">Re-evaluation {job.status} - {job.completed_questions} / {job.total_questions} questions. Existing scores remain until completion.</p>}
+      {job?.status === 'failed' && <p role="alert" className="error">{job.error}</p>}
+      {stamp && <p role="status">Last re-evaluated {new Date(stamp).toLocaleString()} - {run.judge_settings.use_fake ? 'Offline judge' : run.judge_settings.model}</p>}
       <SavedRunDetails run={run} />
       <FailureExport runId={runId} token={token} onError={onError} />
     </React.Fragment>}

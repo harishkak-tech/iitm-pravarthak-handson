@@ -63,7 +63,12 @@ def test_history_snapshots_and_atomic_results(tmp_path, monkeypatch):
     monkeypatch.setenv("JUDGE_USE_FAKE", "1")
     answer.return_value = [SimpleNamespace(content="Policy answer", retrieved=[])]
     monkeypatch.setitem(sys.modules, "src.pipeline.pipeline", SimpleNamespace(ask_rag=answer))
+    config = Settings()
+    config.golden.judge_system_prompt = "Custom judge"
+    config.golden.judge_citation_rubric = "Custom citations"
+    config.evaluation.citation_grounding_enabled = True
     asyncio.run(run_golden_set._run(
+        settings=config,
         golden_path=tmp_path / "golden.jsonl", corpus_dir=tmp_path / "custom-corpus",
         limit=1, rows_out=tmp_path / "rows.jsonl", summary_out=tmp_path / "summary.json",
         db_path=db_path,
@@ -76,3 +81,18 @@ def test_history_snapshots_and_atomic_results(tmp_path, monkeypatch):
         saved = con.execute("SELECT settings_json, judge_settings_json FROM golden_runs ORDER BY id DESC LIMIT 1").fetchone()
     assert json.loads(saved[0])["rag"] == actual_settings.model_dump(mode="json")
     assert json.loads(saved[1])["use_fake"] is True
+    assert json.loads(saved[1])["rubric"] == judge.call_args.kwargs["rubric"] == "Custom judge\nCustom citations"
+
+
+def test_judge_prompt_defaults_and_citation_switch():
+    from pydantic import ValidationError
+    from src.eval.judge import RUBRIC, CITATION_RUBRIC, _build_messages, judge_rubric
+
+    old = Settings.model_validate({"golden": {}})
+    assert old.golden.judge_system_prompt == RUBRIC
+    assert old.golden.judge_citation_rubric == CITATION_RUBRIC
+    for key in ("judge_system_prompt", "judge_citation_rubric"):
+        with pytest.raises(ValidationError):
+            Settings.model_validate({"golden": {key: "   "}})
+    prompt = judge_rubric(False, system_prompt="Custom", citation_prompt="Disabled")
+    assert _build_messages("Q", "E", "S", "A", False, rubric=prompt)[0]["content"] == "Custom"

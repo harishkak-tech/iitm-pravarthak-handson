@@ -13,6 +13,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from src.judge_prompts import CITATION_RUBRIC, RUBRIC
+
 
 class FixedCharacterChunkingSettings(BaseModel):
     """Settings for sliding-window character chunking."""
@@ -239,6 +241,8 @@ class GoldenSettings(BaseModel):
     """Defaults for evaluations launched from the UI or command line."""
 
     golden_path: Path = Path("docs/goldenset/golden_set.jsonl")
+    judge_system_prompt: str = Field(RUBRIC, pattern=r"\S")
+    judge_citation_rubric: str = Field(CITATION_RUBRIC, pattern=r"\S")
     question_limit: int | None = Field(None, gt=0)
     concurrency: int = Field(10, gt=0, le=20)
     batch_size: int = Field(10, gt=0, le=20)

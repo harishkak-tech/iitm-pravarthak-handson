@@ -187,3 +187,13 @@ def launch(value: Launch):
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, sqlite3.IntegrityError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/runs/{run_id}/rejudge", dependencies=[Depends(require_admin)])
+def rejudge_run(run_id: PositiveInt, value: Launch):
+    try:
+        return {"id": start_job(expected_revision=value.expected_revision, rejudge_id=run_id)}
+    except SettingsConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise HTTPException(400, str(exc)) from exc
