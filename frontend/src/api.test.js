@@ -1,5 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { goldenPreset, goldenSets } from './goldenSets.js';
+import { readFileSync } from 'node:fs';
+
+test('golden presets resolve on Linux and Windows and preserve custom paths', () => {
+  for (const item of goldenSets) {
+    assert.equal(goldenPreset(item.path), item);
+    assert.equal(goldenPreset(item.path.replaceAll('/', '\\')), item);
+  }
+  assert.equal(goldenPreset('/custom/golden_set.jsonl'), undefined);
+});
+
+test('policy versions differ only in nine expected answers', () => {
+  const [original, revised] = goldenSets.slice(0, 2).map(({ path }) =>
+    readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').trim().split(/\r?\n/).map(JSON.parse));
+  assert.equal(original.length, 400);
+  assert.equal(revised.length, 400);
+  const changed = [];
+  original.forEach(({ expected_behavior, ...rest }, index) => {
+    const { expected_behavior: updated, ...other } = revised[index];
+    assert.deepEqual(other, rest);
+    if (expected_behavior !== updated) changed.push(rest.id.replace('POLICY400-', ''));
+  });
+  assert.deepEqual(changed.sort(), ['EASY-007', 'EASY-012', 'EASY-034', 'EASY-041', 'EASY-063',
+    'EASY-068', 'MEDIUM-154', 'MEDIUM-175', 'MEDIUM-199']);
+});
 import { publicAnswer, request, downloadFailureReport } from './api.js';
 
 test('report requests retain authentication and return a downloadable blob', async () => {

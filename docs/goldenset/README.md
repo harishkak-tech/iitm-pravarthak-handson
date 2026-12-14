@@ -31,6 +31,36 @@ repository's `results.db`.
 
 ## Official policy PDF corpus
 
+In **Admin → Settings and runs → Golden → Golden set version**, choose a
+benchmark and click **Save settings**. Existing selections stay unchanged
+until you save. The CLI uses the saved path unless you supply `--golden-path`.
+
+| Version | File in this directory |
+| --- | --- |
+| V1 · Original policy benchmark | `golden_set_official_policy_400.jsonl` |
+| V2 · Revised answer key | `golden_set_official_policy_400_v2.jsonl` |
+
+The earlier 126-question benchmark and custom JSONL paths remain available.
+Recurring failure runs skip questions whose text or expected answer differs
+between the selected runs or from the saved benchmark.
+Both versions use the same 400 questions, IDs, evidence and source pages.
+Compare systems on the same version. The revision changes only the expected
+behavior for these nine cases, all prefixed with `POLICY400-`.
+
+| Case | Required answer | Extra detail no longer required |
+| --- | --- | --- |
+| EASY-007 | Instalment proportions | Payment method |
+| EASY-012 | Maximum boarding duration | Expense approval |
+| EASY-034 | Review frequency | Supervising official |
+| EASY-041 | Excluded acquisition categories | Separate organizational procedures |
+| EASY-063 | Maximum temporary shelter duration | Admission and longer-term placement |
+| EASY-068 | Minimum water quantity | Quality and delivery frequency |
+| MEDIUM-154 | Fifteen-day wage formula | Total gratuity and service-year calculation |
+| MEDIUM-175 | Groups covered | Government actions to promote coverage |
+| MEDIUM-199 | Eligibility, initial limit and validity | Domestic use and later limit increases |
+
+Any additional claims in an answer still need supporting evidence.
+
 `golden_set_official_policy_400.jsonl` contains 400 source-reviewed, answerable
 questions covering all 36 PDFs in `docs/official_policy_pdfs`. It replaces the
 earlier template-based draft in that file.

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import Markdown from 'react-markdown';
 import { request, publicAnswer, downloadFailureReport } from './api.js';
 import './styles.css';
+import { goldenPreset, goldenSets } from './goldenSets.js';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
 
@@ -128,11 +129,34 @@ function Admin({ token, answer, onExpired }) {
   </section>;
 }
 
+function GoldenSetPicker({ id, value, onChange }) {
+  const preset = goldenPreset(value);
+  const [custom, setCustom] = useState(preset ? '' : value);
+  const [editing, setEditing] = useState(!preset);
+  return <div className="field">
+    <label htmlFor={id}>Golden set version</label>
+    <select id={id} value={editing ? 'custom' : preset.path} onChange={event => {
+      const next = event.target.value;
+      setEditing(next === 'custom');
+      onChange(next === 'custom' ? custom : next);
+    }}>
+      {goldenSets.map(item => <option key={item.path} value={item.path}>{item.label}</option>)}
+      <option value="custom">Custom JSONL path</option>
+    </select>
+    {editing && <label>Golden set path<input required pattern=".*\S.*" value={value} onChange={event => {
+      setCustom(event.target.value);
+      onChange(event.target.value);
+    }} /></label>}
+    <small>V2 changes nine expected answers. For comparable scores, use the same version across runs.</small>
+  </div>;
+}
+
 function SettingsEditor({ value, onChange, path = 'settings', schema, definitions }) {
   return <div className="settings">{Object.entries(value).map(([key, current]) => {
     const id = `${path}.${key}`;
     const label = key.replaceAll('_', ' ');
     const update = next => onChange({ ...value, [key]: next });
+    if (id === 'settings.golden.golden_path') return <GoldenSetPicker key={key} id={id} value={current} onChange={update} />;
     let field = schema?.properties?.[key] || {};
     if (field.$ref) field = definitions[field.$ref.split('/').at(-1)];
     const nullable = field.anyOf?.some(option => option.type === 'null');
