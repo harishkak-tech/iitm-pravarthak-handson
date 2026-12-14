@@ -4,6 +4,8 @@ import Markdown from 'react-markdown';
 import { request, publicAnswer, downloadFailureReport } from './api.js';
 import './styles.css';
 import { goldenPreset, goldenSets } from './goldenSets.js';
+import { retrievalSummary } from './runHistory.js';
+import './runHistory.css';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
 
@@ -290,6 +292,32 @@ function RecurringFailures({ runs, revision, call, onError, refresh, dirty, bloc
   </details>;
 }
 
+function RunHistory({ runs, golden }) {
+  return <div className="table-wrap"><table className="run-history" aria-label="Run history">
+    <thead><tr>
+      <th>Run</th><th>Started</th><th>Model</th><th>Pass rate</th>
+      {golden && <><th>Retrieval</th><th>Top K</th><th>RRF K</th><th>Reranking</th>
+        <th>Query rewrite</th><th>Hypothetical retrieval</th><th>Context budget</th></>}
+    </tr></thead>
+    <tbody>{runs.map(run => {
+      const r = retrievalSummary(run);
+      const rate = run.summary?.pass_rate;
+      return <tr key={run.id}>
+        <th scope="row">{run.id}{golden && subsetLabel(run) && <small title={subsetLabel(run)}>Subset</small>}</th>
+        <td><time dateTime={run.started_at} title={run.started_at}>{run.started_at?.slice(0, 10)}<br />{run.started_at?.slice(11, 19)}</time></td>
+        <td>{run.model}</td>
+        <td>{rate == null ? '—' : `${(rate * 100).toFixed(1)}%`}
+          {run.summary?.total != null && <small>{run.summary.total} cases</small>}</td>
+        {golden && <>
+          <td>{r.strategy}</td><td>{r.topK}</td><td>{r.rrfK}</td>
+          <td title={run.settings?.rag?.retrieval?.rerank_model}>{r.rerank}</td>
+          <td>{r.rewrite}</td><td>{r.hypothetical}</td><td>{r.budget}</td>
+        </>}
+      </tr>;
+    })}</tbody>
+  </table></div>;
+}
+
 function RunBrowser({ runs, golden, token, onError }) {
   const [selected, setSelected] = useState('');
   const [rows, setRows] = useState([]);
@@ -307,7 +335,8 @@ function RunBrowser({ runs, golden, token, onError }) {
   if (!runs.length) return <div className="card"><p>No saved runs yet. Completed evaluations appear here automatically.</p></div>;
   const run = runs.find(item => String(item.id) === runId);
   const filtered = rows.filter(row => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()) && (!golden || status === 'All' || Boolean(row.pass_fail) === (status === 'Passed')));
-  return <div className="card"><h3>Run history</h3><div className="table-wrap"><table><thead><tr><th>Run</th><th>Started</th><th>Model</th><th>Pass rate</th></tr></thead><tbody>{runs.map(item => <tr key={item.id}><td>{item.id}</td><td>{item.started_at}</td><td>{item.model}</td><td>{item.summary ? `${((item.summary.pass_rate || 0) * 100).toFixed(1)}%` : '—'}</td></tr>)}</tbody></table></div>
+  return <div className="card"><h3>Run history</h3>
+    <RunHistory runs={runs} golden={golden} />
     <label htmlFor={`run-${golden}`}>Inspect run</label><select id={`run-${golden}`} value={runId} onChange={e => setSelected(e.target.value)}>{runs.map(item => <option key={item.id} value={item.id}>Run {item.id} · {item.model} · {item.started_at}</option>)}</select>
     {golden && run && subsetLabel(run) && <p>Recurring failures{subsetLabel(run)}. Scores cover this subset only.</p>}
     {golden && run && <SavedRunDetails key={run.id} run={run} />}

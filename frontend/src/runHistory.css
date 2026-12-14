@@ -1,0 +1,8 @@
+.run-history { font-variant-numeric: tabular-nums; }
+.run-history :is(th, td) { padding: 10px 8px; }
+.run-history thead th { background: #eff5f0; line-height: 1.3; }
+.run-history tbody { white-space: nowrap; }
+.run-history tbody tr:hover { background: #f5f8f5; }
+.run-history tbody th { background: white; }
+.run-history th:first-child { position: sticky; left: 0; border-right: 1px solid #dce4db; }
+.run-history small { display: block; color: #50685f; font-size: 11px; }
