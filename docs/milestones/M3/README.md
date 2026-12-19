@@ -1,0 +1,62 @@
+# Week 18 · Single-agent policy assistant
+
+Run the following commands from the repository root using Python 3.12 with SQLite FTS5. The M2 API and browser UI continue to run their original paths. The M3 entry point is a local interactive console. Use fictional data only.
+
+```powershell
+python -m pip install -r requirements.txt
+python -m src.agents.catalogue
+python -m src.agents "List schemes for urban youth; calculate 15% of 200000"
+python -m src.agents --raw "List schemes for industries"
+python -m src.agents
+```
+
+See [automatic scheme extraction](scheme-metadata.md) for the three hierarchy levels, standalone job and review queries.
+
+The first command installs LangGraph along with the application dependencies. Building the catalogue indexes the configured corpus, normally docs/searchable_pdfs/official_policy_pdfs. It needs no model or API key. Rebuild when the PDFs or [tag register](../../../data/m3_schemes.tsv) change. The database is generated locally. Build failure leaves the last published file intact. The build skips seed rows when their page anchor is absent. Page matches cannot establish eligibility.
+
+## Try these tasks
+
+| Input | What happens |
+|---|---|
+| List all schemes | Enumerates primary and component candidates together with the tag register, including separately marked components and sector provisions. |
+| List schemes for common people | Looks for the individual tag. Household and group entries are separate. |
+| List schemes for industries | Returns sector references. Use discover business for enterprise support. |
+| discover urban youth | Filters tags with AND, then searches all indexed pages for both terms. |
+| discover disability | Checks targeted support. Try alternate terms if the document vocabulary differs. |
+| Explain PMEGP eligibility | Calls the existing RAG service in process with its configured model and index. Follow with “Is it available in cities?” in the same console. |
+| Calculate 15% of 200000 | Calculates a supplied percentage using decimal arithmetic. The user must verify the applicable rate. |
+| Latest PMEGP notification | Shows the Tavily search arguments before sending. Only HTTPS results on gov.in or nic.in subdomains are shown. |
+| Nearest post office 600001 | Shows the Google Places request before sending. Results are text matches, not a distance ranking or proof of authorization. |
+
+Use semicolons for independent steps. The planner accepts up to five. It does not derive a rate from policy wording or automatically turn search results into actions. Type yes to approve a displayed request. Refusal or EOF stops the remaining plan. A local operator controls this demonstration. There is no authenticated remote reviewer or durable approval queue. Use /clear to drop the remembered identifier and /quit to exit.
+
+For external tools, supply TAVILY_API_KEY and GOOGLE_PLACES_API_KEY via the process environment. Consult the [Tavily search contract](https://docs.tavily.com/documentation/api-reference/endpoint/search) and [Google Places Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search). External requests may incur fees. An ordinary policy question uses the existing application configuration and may call a paid model. Keep identifiers and private facts out of prompts. PIN input is manual. No GPS tracking occurs.
+
+## What discovery can establish
+
+The [candidate review file](../../reviews/m3-scheme-mentions.tsv) includes all 36 PDFs. Run `python scripts/review_m3_catalogue.py` to export a fresh m3-review.tsv in the current directory. The scanner finds title patterns, including references to programmes described elsewhere. Expect duplicates, historical mentions, OCR errors, generic phrases and omissions. A row without a candidate means the pattern found none.
+
+For each candidate, verify the administering authority, exact scheme, direct versus indirect beneficiaries, geography, relevant exclusions, period and pages. Separate a scheme from a component or a policy provision. Add a row per supported entry with a two-digit document ID, PDF page, lowercase anchor and space-separated tags, then rebuild. Never treat a co-mention as an entitlement. A fully reviewed scheme inventory is still outstanding.
+
+## Lab adaptation
+
+| Local notebooks reviewed | Applied pattern |
+|---|---|
+| W12 notebooks 1–2 | Trace plan and execution events, retain raw measurement rows |
+| W13 notebooks 1–2 | Typed tool boundary and deterministic selection tests |
+| W14 notebooks 1–2 | Raw Python execution loop, transient versus permanent errors and circuit breaker |
+| W15 notebook 2 | Scoped memory with expiry and explicit clearing |
+| W16 notebook 2 | Typed StateGraph, conditional routing and deterministic guardrails |
+| W17 notebooks 1–2 | Plan and execute steps, stream updates, interrupt and resume with an in-memory checkpoint |
+| W18 notebooks 1–2 | Screen prompts, retrieved context, tool parameters and output |
+
+The weekly notebooks remain unchanged. The implementation uses their deterministic router pattern. Worker agents and corpus partitioning are outside this milestone.
+
+## Verification
+
+```powershell
+python -m pytest -q tests/test_m3.py tests/test_injection_defence.py
+python scripts/eval_m3.py
+```
+
+See [ADR 0004](../../adr/0004-tool-architecture.md), [Week 18 measurements](../../kpi/wk18-snapshot.md) and [DR3 draft](../../../DR3_OnePager.pdf).

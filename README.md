@@ -1,10 +1,14 @@
 # Knowledge Assistant — Capstone
 
+[Week 18 single-agent console](docs/milestones/M3/README.md) ? [KPI snapshot](docs/kpi/wk18-snapshot.md) ? [DR3 draft](DR3_OnePager.pdf)
+
 Start with the [course submission checklist](docs/reviews/course-checklist.md). See the [Milestone 1 prototype notes](docs/milestones/M1/README.md) for the policy service desk scenario, scope, API, evaluation and governance plan.
 
 Weeks 10–12 now add versioned KB ingestion, citation-ID validation, optional
 reranker score filtering, and evaluation KPIs. See
 [the implementation and migration notes](docs/adr/0003-versioned-evidence-and-evaluation.md).
+Qdrant ingestion also refreshes the [scheme metadata tables](docs/milestones/M3/scheme-metadata.md). Run `python scripts/extract_scheme_metadata.py` for a metadata-only refresh.
+
 Run `python scripts/ingest_qdrant.py` once to publish the new snapshot payloads.
 
 Ingestion reads the embedded text in `docs/searchable_pdfs/official_policy_pdfs`.

@@ -1,0 +1,29 @@
+# ADR 0004 · M3 tool and agent architecture
+
+**Status** — Implemented prototype, pending learner review. This is the agent decision. The earlier [semantic cache record](0004-semantic-answer-cache.md) belongs to the retrieval phase and remains at its historical path for compatibility.
+
+## Context and decision
+
+A top-k query can omit schemes. A text match can also suggest eligibility that the source never establishes. Use one decision maker and let employees inspect each result with its source. Keep the original policy path available and introduce four read-only integrations.
+
+- SQLite combines page search with curated tags for people, households, groups, businesses, organizations and sectors. The register supports several entries per source and several tags per entry. Searching the whole index costs less than generating answers from each PDF but lexical matching misses synonyms and facts on separate pages.
+- A decimal percentage calculator accepts explicit amounts and rates. It neither executes expressions nor decides eligibility.
+- Tavily returns government-domain search leads. Google Places accepts a service and a PIN. Their results can change over time. Repeat calls have no intended write effects but may incur charges.
+
+## Execution and review
+
+A rule-based router provides repeatable plans and predictable costs. It handles fewer phrasings than model-based routing. A raw Python loop demonstrates bounded execution. LangGraph adds visible state transitions, interruption and resumption. Both share validation, one tool registry and error handling. A failed step stops subsequent work. The console presents results separately so that search titles cannot silently override policy evidence.
+
+A plan contains at most five steps. Transient transport errors, timeouts, rate limits and server errors can trigger two retries for read-only tools. Three consecutive exhausted invocations open the circuit for 30 seconds. One trial tests recovery. Timeouts bound the coroutine wait, not work already running in another thread. Production use would need provider-specific budgets and persistent telemetry.
+
+External lookups and route confidence below 0.7 require explicit local review. Confidence is a routing heuristic, not a probability that the answer is true. Missing evidence stops the workflow for specialist review. LangGraph resumes a single pending step within the same local turn. No cross-process checkpoint sharing is permitted.
+
+## Memory and security
+
+A local session remembers a recognized scheme acronym for 15 minutes after a successful mention. Full transcript persistence was rejected because it exposes unnecessary personal details. Stateless operation loses short follow-ups. The console clears memory on request or exit.
+
+Input screening precedes planning. Retrieved policy chunks pass a guard before prompt construction and the guarded path skips answer reuse. Existing prompt delimiters and citation checks separate evidence from instructions. Retrieved content cannot alter the execution plan. Tool results are screened before display. Pattern filters can miss obfuscation and reject legitimate documents containing contact details. Do not treat them as an authorization system.
+
+## Revisit
+
+Expand the register after specialist validation. Consider more flexible planning if routing tests reveal missed intents. Require authenticated review, privacy review and live provider evaluation before organizational use. Keep the existing RAG endpoint as the fallback for read-only policy questions.

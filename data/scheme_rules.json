@@ -1,0 +1,221 @@
+{
+  "primary": {
+    "PM-KISAN": [
+      "01",
+      "PM-KISAN",
+      "PM KISAN",
+      "Pradhan Mantri Kisan Samman Nidhi"
+    ],
+    "PMAY-G": [
+      "02",
+      "PMAY-G",
+      "Pradhan Mantri Awaas Yojana"
+    ],
+    "PMRSSM portability": [
+      "03",
+      "PMRSSM",
+      "PM-JAY"
+    ],
+    "National Education Policy": [
+      "04",
+      "National Education Policy"
+    ],
+    "Atal Pension Yojana": [
+      "05",
+      "Atal Pension Yojana"
+    ],
+    "PMAY-U 2.0": [
+      "06",
+      "PMAY-U 2.0",
+      "Pradhan Mantri Awas Yojana - Urban2.0"
+    ],
+    "PM Surya Ghar": [
+      "07",
+      "PM-Surya Ghar",
+      "PM Surya Ghar"
+    ],
+    "National Logistics Policy": [
+      "08",
+      "National Logistics Policy"
+    ],
+    "PMEGP": [
+      "09",
+      "PMEGP"
+    ],
+    "CPGRAMS": [
+      "10",
+      "CPGRAMS"
+    ],
+    "District Panchayat Development Plan": [
+      "11",
+      "District Panchayat Development Plan"
+    ],
+    "National Data Sharing and Accessibility Policy": [
+      "12",
+      "National Data Sharing and Accessibility Policy"
+    ],
+    "Defence Acquisition Procedure": [
+      "13",
+      "Defence Acquisition Procedure"
+    ],
+    "Indian Community Welfare Fund": [
+      "14",
+      "Indian Community Welfare Fund",
+      "ICWF"
+    ],
+    "Passports Rules": [
+      "15",
+      "Passports Rules"
+    ],
+    "VB-G-RAM-G Act": [
+      "16,17",
+      "VBG RAM G",
+      "Rozgar and Ajeevika Mission"
+    ],
+    "Khelo India": [
+      "18",
+      "Khelo India"
+    ],
+    "Cultural Function and Production Grant": [
+      "19",
+      "Cultural Function and Production Grant"
+    ],
+    "Swadesh Darshan 2.0": [
+      "20",
+      "Swadesh Darshan"
+    ],
+    "ADIP": [
+      "21",
+      "ADIP"
+    ],
+    "PM-JANMAN": [
+      "22",
+      "PM JANMAN",
+      "PM-JANMAN"
+    ],
+    "Mission Shakti": [
+      "23",
+      "Mission Shakti"
+    ],
+    "Saksham Anganwadi and POSHAN 2.0": [
+      "24,25",
+      "Saksham Anganwadi and Poshan 2.0",
+      "Saksham Anganwadi and Poshan 2'0"
+    ],
+    "Jal Jeevan Mission": [
+      "26",
+      "Jal Jeevan Mission"
+    ],
+    "AMRUT 2.0": [
+      "27",
+      "Atal Mission for Rejuvenation and Urban Transformation",
+      "AMRUT 2.0"
+    ],
+    "National Clean Air Programme": [
+      "28",
+      "National Clean Air Programme"
+    ],
+    "Code on Social Security": [
+      "29",
+      "Code on Social Security"
+    ],
+    "NALSA Free Legal Services Regulations": [
+      "30",
+      "National Legal Services Authority"
+    ],
+    "National Food Security Act": [
+      "31",
+      "National Food Security Act"
+    ],
+    "PMFBY": [
+      "33",
+      "PMFBY",
+      "Pradhan Mantri Fasal Bima Yojana"
+    ],
+    "RWBCIS": [
+      "33",
+      "RWBCIS",
+      "Restructured Weather Based Crop Insurance Scheme"
+    ],
+    "National Disaster Management Plan": [
+      "32",
+      "National Disaster Management Plan"
+    ],
+    "PMKVY 4.0": [
+      "34",
+      "Pradhan Mantri Kaushal Vikas Yojana 4.0",
+      "PMKVY 4.0"
+    ],
+    "PMGSY-IV": [
+      "35",
+      "Pradhan Mantri Gram Sadak Yojana",
+      "PMGSY-IV"
+    ],
+    "PM-SVANidhi": [
+      "36",
+      "PM SVANidhi",
+      "PM-SVANidhi"
+    ]
+  },
+  "components": {
+    "Mission Shakti": {
+      "Sambal": [],
+      "Samarthya": []
+    },
+    "Sambal": {
+      "Beti Bachao Beti Padhao": [],
+      "One Stop Centre": [],
+      "Women Helpline": [],
+      "Nari Adalat": [
+        "Nari Adalats"
+      ]
+    },
+    "Samarthya": {
+      "PM Matru Vandana Yojana": [
+        "Pradhan Mantri Matru Vandana Yojana"
+      ],
+      "Shakti Sadan": [],
+      "Sakhi Niwas": [],
+      "Palna": []
+    },
+    "Saksham Anganwadi and POSHAN 2.0": {
+      "Anganwadi Services": [],
+      "POSHAN Abhiyaan": [],
+      "Scheme for Adolescent Girls": []
+    },
+    "PMAY-U 2.0": {
+      "Beneficiary-Led Construction": [
+        "Beneficiary Led Construction"
+      ],
+      "Affordable Housing in Partnership": [],
+      "Affordable Rental Housing": [],
+      "Interest Subsidy Scheme": []
+    },
+    "PMKVY 4.0": {
+      "Short-Term Training": [
+        "Short Term Training"
+      ],
+      "Recognition of Prior Learning": [],
+      "Special Projects": []
+    },
+    "National Food Security Act": {
+      "Antyodaya Anna Yojana": [],
+      "Food security entitlements for priority households": [
+        "Every person belonging to priority households"
+      ]
+    }
+  },
+  "references": [
+    "Janani Suraksha Yojana",
+    "Integrated Child Development Services Scheme",
+    "Swachh Bharat Mission",
+    "National Urban Livelihoods Mission",
+    "National Rural Livelihoods Mission",
+    "Pradhan Mantri Jan Dhan Yojana",
+    "Ayushman Bharat",
+    "Mid Day Meal Scheme",
+    "National Health Mission",
+    "MGNREGA",
+    "Pradhan Mantri Mudra Yojana"
+  ]
+}

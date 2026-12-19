@@ -1,5 +1,7 @@
 # Enterprise Knowledge Assistant | Engineering evidence and open work
 
+**M3 update, 19 December 2026** ? The [new agent implementation](../milestones/M3/README.md) supersedes the initial DR#3 findings below. See the [KPI limitations](../kpi/wk18-snapshot.md).
+
 **Updated after reviewing all eight course files.** Use the [M1?M4 submission checklist](course-checklist.md) for required artifacts and statuses. This companion report describes engineering evidence from the working tree based on a0443af. Previous readiness percentages and the assumption that an employee audience alone qualifies public documents are withdrawn.
 
 | Review | Current finding |

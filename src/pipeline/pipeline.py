@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from threading import RLock
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
@@ -904,22 +904,26 @@ def index_corpus_in_qdrant(
     *,
     collection_name: str | None = None,
     rag_settings: RagSettings | None = None,
+    catalogue_db: str | Path | None = None,
 ) -> int:
-    """Build the configured PDF chunk index, then persist it to Qdrant."""
+    """Stage the scheme tables and publish them only after Qdrant succeeds."""
+    from src.agents.catalogue import DB, staged_catalogue
+
     rag = rag_settings or load_settings().rag
     resolved_collection_name = collection_name or rag.collection_name()
-    return persist_chunks_to_qdrant(
-        get_index(
-            corpus_dir or rag.corpus.directory,
+    directory = Path(corpus_dir or rag.corpus.directory)
+    with staged_catalogue(directory, catalogue_db or DB, corpus_settings=rag.corpus):
+        chunks = get_index(
+            directory,
             chunking=rag.chunking,
             metadata=rag.metadata,
             corpus_settings=rag.corpus,
             embedding=rag.embedding,
             detect_corpus_changes=rag.corpus_change_detection_enabled,
-        ),
-        collection_name=resolved_collection_name,
-        rag_settings=rag,
-    )
+        )
+        return persist_chunks_to_qdrant(
+            chunks, collection_name=resolved_collection_name, rag_settings=rag,
+        )
 
 
 def load_published_qdrant_index(rag: RagSettings) -> tuple[list[Chunk], str]:
@@ -1482,6 +1486,7 @@ async def ask_rag(
     rag_settings: RagSettings | None = None,
     use_qdrant: bool | None = None,
     concurrency: int = 5,
+    evidence_guard: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> RagAnswer | list[RagAnswer]:
     """Answer one question, or a batch in input order with bounded concurrency.
 
@@ -1500,6 +1505,9 @@ async def ask_rag(
         corpus_dir=corpus_dir, top_k=top_k, model=model,
         rag_settings=rag_settings or runtime_settings.rag, use_qdrant=use_qdrant,
     )
+    if evidence_guard is not None:
+        options["evidence_guard"] = evidence_guard
+
     async def timed_answer(text: str) -> RagAnswer:
         started = time.perf_counter()
         token = _active_settings.set(runtime_settings)
@@ -1529,6 +1537,7 @@ async def _ask_rag_single(
     model: str | None = None,
     rag_settings: RagSettings | None = None,
     use_qdrant: bool | None = None,
+    evidence_guard: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> RagAnswer:
     """Run RAG using the selected chunking and retrieval settings."""
     retrieval_started = time.perf_counter()
@@ -1566,7 +1575,7 @@ async def _ask_rag_single(
         "use_qdrant": use_qdrant, "fake": _use_fake_rag(),
         "directory": str(rag.corpus.directory.resolve()),
     }, sort_keys=True)
-    if rag.semantic_cache.enabled:
+    if rag.semantic_cache.enabled and evidence_guard is None:
         try:
             cache_vector = await asyncio.to_thread(embed, question, model_name=rag.embedding.model_name)
             cached, similarity = cache.lookup(
@@ -1646,6 +1655,8 @@ async def _ask_rag_single(
     evidence = select_context(filtered, context_limit,
                               retrieval.max_context_tokens if retrieval.context_budget_enabled else None)
     discarded_ids = [h["chunk_id"] for h in retrieved if h not in evidence]
+    if evidence_guard is not None:
+        evidence_guard(evidence)
     system_msg, user_msg = build_prompt(
         question, evidence, system=rag.generation.system_prompt,
         max_context_chars=context_limit,

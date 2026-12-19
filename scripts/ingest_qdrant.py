@@ -26,6 +26,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Chunk, embed, and persist the corpus in Qdrant.")
     parser.add_argument("--corpus-dir", type=Path, default=None, help="Override rag.corpus.directory")
     parser.add_argument("--collection", default=None)
+    parser.add_argument("--catalogue-db", type=Path, help="Scheme metadata database (default data/m3_catalogue.db)")
     args = parser.parse_args()
     rag_settings = load_settings().rag
     if args.corpus_dir:
@@ -40,8 +41,10 @@ def main() -> None:
         rag_settings.corpus.directory,
         collection_name=collection_name,
         rag_settings=rag_settings,
+        catalogue_db=args.catalogue_db,
     )
     print(f"Stored {count} chunks in Qdrant collection '{collection_name}'.")
+    print("Published scheme metadata to", args.catalogue_db or ROOT / "data/m3_catalogue.db")
     chunks = get_index(rag_settings.corpus.directory, chunking=rag_settings.chunking,
                        metadata=rag_settings.metadata, corpus_settings=rag_settings.corpus,
                        embedding=rag_settings.embedding,

@@ -13,4 +13,5 @@ sentence-transformers>=3.0
 streamlit>=1.37
 requests>=2.32
 tiktoken>=0.7
+langgraph>=1.0,<2
 

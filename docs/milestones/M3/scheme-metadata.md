@@ -1,0 +1,64 @@
+# Scheme metadata ingestion
+
+The Qdrant ingestion entry point now prepares a complete SQLite snapshot on each run. This includes unchanged Qdrant snapshots, so a rule change can take effect even when the PDFs are unchanged. The existing M3 agent reads the default database at `data/m3_catalogue.db`. The database is generated locally and excluded from Git.
+
+## Commands
+
+From the repository root, use the project Python environment.
+
+```powershell
+# Publish the vector index and catalogue together
+python scripts/ingest_qdrant.py
+
+# Rebuild just the catalogue from the configured PDFs
+python scripts/extract_scheme_metadata.py
+
+# Rebuild and export the relationships for inspection
+python scripts/extract_scheme_metadata.py --export docs/reviews/m3-scheme-metadata.tsv
+
+# Inspect the results from the agent console
+python -m src.agents "components of Mission Shakti"
+python -m src.agents "references for PMAY-U 2.0"
+```
+
+The standalone command requires no embedding, generation or Qdrant calls. Both commands accept --corpus-dir. For a separate snapshot use --db with the standalone job or --catalogue-db with ingestion. Use a dedicated database per corpus. The default destination is shared regardless of the Qdrant collection name. Use searchable PDFs or configure the existing OCR fallback for scans.
+
+## SQLite records
+
+| Object | Purpose |
+|---|---|
+| documents, pages | File hashes, page numbers and full-text search |
+| schemes | Legacy tags seeded only when a page anchor matches |
+| entities | Unique names across documents |
+| scheme_metadata | Source-specific primary, component and reference records with umbrella, immediate parent, evidence, page, extraction method, suggested tags and review flag |
+| primary_schemes | View of main subjects, including Acts, policies and schemes |
+| scheme_components | View of subordinate schemes, entitlements and programme components |
+| referenced_schemes | View of mentions outside the parent hierarchy |
+| candidate_mentions | Unclassified title-like strings with their page occurrences, including ambiguous matches |
+
+A scheme can be primary in its own PDF and a reference elsewhere. Reference rows are excluded from beneficiary discovery. The keyword fallback can still show a passage mentioning another programme. A mention does not establish an administrative link, eligibility, version or current status.
+
+```sql
+SELECT umbrella, parent, name, source, page, evidence
+FROM scheme_components
+WHERE umbrella = 'Mission Shakti'
+ORDER BY parent, name;
+
+SELECT level, COUNT(*) AS records, COUNT(DISTINCT name) AS distinct_names
+FROM scheme_metadata GROUP BY level;
+
+SELECT source FROM documents EXCEPT SELECT source FROM primary_schemes;
+```
+
+## Adding documents and improving extraction
+
+1. Add the PDF to the configured directory and run either command. The job reads the configured file pattern and indexes every extractable page.
+2. Inspect the [relationship export](../../reviews/m3-scheme-metadata.tsv). New documents can be recognized from a title such as “Green Jobs Scheme” or a labeled primary scheme. Explicit headings such as “Components: Training, Wage Support” and “Linked schemes: Transit Scheme” can produce rows without manual registration. A title pattern scan records other possible mentions for inspection. Run `python scripts/review_m3_catalogue.py` for the grouped review file.
+3. Review unknown documents, OCR variants, lists that span pages and ambiguous references. Add aliases, document ID prefixes and parent relationships in [scheme_rules.json](../../../data/scheme_rules.json) for formats the generic rules miss. Each configured relationship still requires a matching name or alias in the document. A multi-primary publication does not automatically assign ambiguous references to both roots.
+4. Check the underlying text before accepting a benefit or beneficiary category. Use [m3_schemes.tsv](../../../data/m3_schemes.tsv) for stable page-anchored tags. Generated tags are vocabulary hints from local context. The current extractor marks every generated row for review. Store durable corrections in source files, since the database is replaced on each refresh.
+
+## Failure handling
+
+Run a single writer at a time. The job builds a temporary database, validates text availability and stages all records before vector publication. A PDF failure or failed Qdrant call leaves the prior catalogue intact. A successful replacement drops superseded and removed documents. SQLite file replacement and Qdrant publication are separate operations. If the final file replacement fails, close any application holding the file and rerun the standalone command against the same corpus. Avoid changing source files during ingestion.
+
+Run `python -m pytest -q tests/test_scheme_metadata.py` for new-document detection, nested parent relationships, repeated builds, deleted files and rollback with a simulated Qdrant publisher.

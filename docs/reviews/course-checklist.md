@@ -23,12 +23,14 @@ The instructor approved the government-policy domain according to the learner. P
 - [ ] **Weekly evidence.** Create docs/kpi/wk6-snapshot.md through wk12-snapshot.md. Report task success, grounded response, hallucination, retrieval hit, cost/query and latency p50/p95. Mark tool success and escalation N/A. Include methods, trends, observations, decisions and next actions. Preserve missing weeks as gaps. Do not relabel historical runs as weeks.
 - [ ] **Decision and review.** Write docs/adr/0003-retrieval-architecture.md covering chunking, embeddings, store, retrieval, alternatives and measured trade-offs. Retain [versioning notes](../adr/0003-versioned-evidence-and-evaluation.md). DR2_OnePager.pdf must cover the build, decisions, W6–12 changes, trade-offs and lessons.
 
-## M3 · Week 18 · Agent layer pending
+## M3 · Week 18 · Single-agent prototype implemented
 
-- [ ] **src/agents/tools.py** — Three tested tools, at least two real non-LLM integrations. Include descriptions, typed Pydantic inputs and outputs, validation, idempotency and structured errors.
-- [ ] **agent_loop.py and LangGraph** — Demonstrate both a raw Python loop and a stateful conditional graph. Include intent classification, selection, completion checks, retries, timeouts, circuit breaking, bounded iterations and at least two deterministic guardrail nodes.
-- [ ] **memory.py, planner.py and hitl.py** — Implement and test memory lifecycle or justify statelessness. Show a streamed multi-step plan, confidence threshold, approval, denial and interruption.
-- [ ] **injection_defence.py and tests/test_injection_defence.py** — Filter input and output, isolate context and test role override, tool exfiltration, prompt extraction, output formatting and poisoned retrieved content.
+See the [M3 walkthrough](../milestones/M3/README.md). Provider tests used simulated responses. [ADR 0004](../adr/0004-tool-architecture.md), the [DR3 draft](../../DR3_OnePager.pdf) and [offline snapshot](../kpi/wk18-snapshot.md) are available. Live verification, matched M2 metrics and final author review remain open.
+
+- [x] **src/agents/tools.py** — Three tested tools, at least two real non-LLM integrations. Include descriptions, typed Pydantic inputs and outputs, validation, idempotency and structured errors.
+- [x] **agent_loop.py and LangGraph** — Demonstrate both a raw Python loop and a stateful conditional graph. Include intent classification, selection, completion checks, retries, timeouts, circuit breaking, bounded iterations and at least two deterministic guardrail nodes.
+- [x] **memory.py, planner.py and hitl.py** — Implement and test memory lifecycle or justify statelessness. Show a streamed multi-step plan, confidence threshold, approval, denial and interruption.
+- [x] **injection_defence.py and tests/test_injection_defence.py** — Filter input and output, isolate context and test role override, tool exfiltration, prompt extraction, output formatting and poisoned retrieved content.
 - [ ] **docs/kpi/wk18-snapshot.md** — Compare all six M2 measures plus tool success and escalation with the M2 baseline. Include weekly observations and actions. The guide specifies a programme average of at least 2.5 across DR#1–3.
 - [ ] **docs/adr/0004-tool-architecture.md and DR3_OnePager.pdf** — Separate the existing cache record from the submission numbering. Cover tool rationale, framework, memory, planning, defenses, failures, KPI movement, alternatives and lessons.
 
