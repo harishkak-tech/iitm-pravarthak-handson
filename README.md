@@ -1,5 +1,7 @@
 # Knowledge Assistant — Capstone
 
+Start with the [course submission checklist](docs/reviews/course-checklist.md). See the [Milestone 1 prototype notes](docs/milestones/M1/README.md) for the policy service desk scenario, scope, API, evaluation and governance plan.
+
 Weeks 10–12 now add versioned KB ingestion, citation-ID validation, optional
 reranker score filtering, and evaluation KPIs. See
 [the implementation and migration notes](docs/adr/0003-versioned-evidence-and-evaluation.md).
@@ -13,7 +15,7 @@ Tesseract on image-heavy pages with little extractable text.
 Install the English and Hindi Tesseract language files
 (`eng.traineddata` and `hin.traineddata`) in the virtual environment's
 `tessdata` directory or point `TESSDATA_PREFIX` at their directory.
-No answer or embedding caching is added.
+The later [semantic answer cache](docs/adr/0004-semantic-answer-cache.md) supersedes the original no-answer-cache decision.
 All new features have configurable switches; see the
 [feature flags and re-ingestion table](docs/feature-flags.md).
 
