@@ -19,7 +19,17 @@ online or latest requests. Return only JSON {"steps":[{"tool":"policy","args":{"
 """
 
 
-async def propose(payload):
+class PlannerMeter:
+    def __init__(self):
+        self.cost = 0.0
+        self.usage = None
+
+    async def __call__(self, payload):
+        self.cost = None
+        return await propose(payload, self)
+
+
+async def propose(payload, meter=None):
     from openai import AsyncOpenAI
     if not os.getenv("OPENAI_API_KEY"):
         raise RuntimeError("Planner unavailable")
@@ -30,6 +40,14 @@ async def propose(payload):
             messages=[{"role": "system", "content": PROMPT + json.dumps(specs)},
                       {"role": "user", "content": json.dumps(payload)}],
             response_format={"type": "json_object"}, max_completion_tokens=600)
+    if meter is not None and response.usage:
+        from src.pipeline.pipeline import PRICE_INPUT_PER_1M, _compute_rag_cost
+        model = os.getenv("M3_PLANNER_MODEL", "gpt-4o-mini")
+        usage = response.usage
+        if model in PRICE_INPUT_PER_1M:
+            meter.cost = _compute_rag_cost(model, usage.prompt_tokens, usage.completion_tokens)
+        meter.usage = dict(model=model, input_tokens=usage.prompt_tokens,
+                           output_tokens=usage.completion_tokens, cost_usd=meter.cost)
     return json.loads(response.choices[0].message.content)["steps"]
 
 

@@ -34,6 +34,8 @@ class Circuit:
 
 class Agent:
     def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=None):
+        self.trace = []
+        self.attempts = 0
         self.session, self.provider = session, provider
         self.tools = tools if tools is not None else TOOLS
         self.timeout = timeout
@@ -41,8 +43,11 @@ class Agent:
         self.circuits = {name: Circuit() for name in self.tools}
 
     async def prepare(self, state):
+        self.trace.clear()
         try:
             steps, context, planner, response = await prepare_turn(state["question"], self.session, self.provider)
+            if any(step.tool not in self.tools for step in steps):
+                raise ValueError("A required tool is disabled. Check the agent settings.")
             if response:
                 return {"steps": [], "results": [], "status": "clarify" if planner == "clarify" else "completed",
                         "answer": response, "context": context, "planner": planner}
@@ -63,6 +68,7 @@ class Agent:
         breaker.probing = bool(breaker.until)
         try:
             for retry in range(3):
+                self.attempts = retry + 1
                 try:
                     result = await asyncio.wait_for(tool.call(step.args), self.timeout)
                     breaker.failures = breaker.until = 0
@@ -93,7 +99,13 @@ class Agent:
     async def execute(self, state):
         results = state["results"]
         step = state["steps"][len(results)]
+        self.attempts = 0
+        started = time.perf_counter()
         result = await self.call(step) if state["allowed"] else failure("denied")
+        self.trace.append(dict(tool=step.tool, elapsed=round(time.perf_counter()-started, 4),
+                               attempts=self.attempts, outcome=result.error or "ok",
+                               cost_usd=result.cost_usd, sources=len(result.sources),
+                               confidence=step.confidence))
         status = "running"
         if result.error:
             status = "escalated"

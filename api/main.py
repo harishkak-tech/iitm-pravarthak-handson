@@ -212,10 +212,13 @@ if _is_streamlit_runtime():
 
 # Keep the original API contract, with a same-origin namespace for React.
 from api.web_admin import router as admin_router
+from api.web_agent import router as agent_router
 from fastapi.staticfiles import StaticFiles
 
 app.include_router(admin_router)
 app.include_router(admin_router, prefix="/api")
+app.include_router(agent_router)
+app.include_router(agent_router, prefix="/api")
 for route, endpoint, methods in [
     ("/health", health, ["GET"]),
     ("/ask_rag", ask_single_rag, ["POST"]),

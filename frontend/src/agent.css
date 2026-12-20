@@ -1,0 +1,18 @@
+﻿.agent{overflow-wrap:anywhere}
+.agent .agentLine,.agent fieldset{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:14px 0}
+.agent .agentLine select,.agent .agentLine input{min-width:0;flex:1 1 210px}
+.agent fieldset{border:0;padding:0}
+.agent fieldset label{display:flex;align-items:center;gap:6px;margin:0}
+.agent input[type=checkbox]{width:16px;height:16px;accent-color:#215b48}
+.agent details{border-bottom:1px solid #dae2db;padding:12px 0}
+.agent summary{cursor:pointer;font-weight:600}
+.agent .bubble{width:fit-content;max-width:85%;margin:22px 0 8px auto;background:#e4efe7;padding:10px 16px;border-radius:15px 15px 2px 15px}
+.agent .reply{white-space:pre-wrap;padding:12px 0;max-height:420px;overflow:auto}
+.agent .gate{padding:18px;background:#fff6e2;border:1px solid #e3cfaa;border-radius:12px;margin-top:16px}
+.agent form,.agent .scroll{margin-top:18px}
+.agent .scroll{overflow:auto}
+.agent .section-title h3{margin:0}
+.agent select{max-width:100%;padding:10px;border-radius:8px;border:1px solid #b6c9be;color:inherit;background:white}
+.agent small{color:#476257}
+.agent aside{border-left:3px solid #77a693;padding-left:15px}
+.agent textarea{min-height:92px}

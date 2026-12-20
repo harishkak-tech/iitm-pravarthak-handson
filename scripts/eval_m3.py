@@ -24,7 +24,7 @@ CASES = [
 ]
 
 
-async def main():
+async def evaluate():
     rows = []
     for question, status, prefix, marker in CASES:
         start = perf_counter()
@@ -38,7 +38,13 @@ async def main():
                          passed=state["status"] == status and marker in state["answer"] and hit is not False,
                          escalated=any(r.error == "denied" for r in outputs),
                          cost=0 if all(r.cost_usd == 0 for r in calls) else None))
-    print(json.dumps({"summary": summarize(rows), "rows": rows}, indent=2))
+    return {"summary": summarize(rows), "rows": rows}
+
+
+async def main():
+    report = await evaluate()
+    rows = report["rows"]
+    print(json.dumps(report, indent=2))
     return int(not all(r["passed"] for r in rows))
 
 

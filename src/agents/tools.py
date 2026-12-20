@@ -54,6 +54,8 @@ class Result(BaseModel):
     sources: list[str] = Field(default_factory=list)
     error: str | None = None
     cost_usd: float | None = 0
+    evidence: list[dict] = Field(default_factory=list)
+    retrieved: list[str] = Field(default_factory=list)
     confidence: float = Field(default=1, ge=0, le=1)
 
 
@@ -126,6 +128,14 @@ def official(url):
                 and not re.search(r"[\s<>\[\]()\\]", url))
 
 
+def unit_price(variable):
+    value = os.getenv(variable)
+    if not value:
+        return None
+    price = Decimal(value)
+    return float(price) if price.is_finite() and 0 <= price <= 1000 else None
+
+
 async def web(args):
     key = os.environ["TAVILY_API_KEY"]
     data = await post("https://api.tavily.com/search", {"Authorization": "Bearer " + key},
@@ -133,7 +143,7 @@ async def web(args):
     rows = [r for r in data["results"] if official(r["url"]) and safe(r["title"])]
     return Result(text="Official-domain search leads. Verify issue dates and applicability.\n" +
                   "\n".join(r["title"] for r in rows), sources=[r["url"] for r in rows],
-                  error=None if rows else "no_match", cost_usd=None)
+                  error=None if rows else "no_match", cost_usd=unit_price("TAVILY_USD_PER_CALL"))
 
 
 async def nearby(args):
@@ -145,7 +155,7 @@ async def nearby(args):
     return Result(text="Place matches near the PIN. Confirm service availability.\n" +
                   "\n".join(f"{r['displayName']['text']} - {r['formattedAddress']}" for r in places),
                   sources=["Google Places " + r["id"] for r in places],
-                  error=None if places else "no_match", cost_usd=None)
+                  error=None if places else "no_match", cost_usd=unit_price("PLACES_USD_PER_CALL"))
 
 
 async def rag(args):
@@ -158,7 +168,8 @@ async def rag(args):
     ok = bool(answer.sources) and not answer.abstained
     return Result(text=answer.content if ok else "Insufficient cited evidence.",
                   sources=answer.sources if ok else [], confidence=1 if ok else 0,
-                  error=None if ok else "insufficient_evidence", cost_usd=answer.cost_usd)
+                  error=None if ok else "insufficient_evidence", cost_usd=answer.cost_usd,
+                  evidence=answer.evidence, retrieved=[h.get("source", "") for h in answer.retrieved])
 
 
 TOOLS = {

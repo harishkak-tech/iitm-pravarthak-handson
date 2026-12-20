@@ -1,6 +1,6 @@
 # Week 18 · Single-agent policy assistant
 
-Run the following commands from the repository root using Python 3.12 with SQLite FTS5. The M2 API and browser UI continue to run their original paths. The M3 entry point is a local interactive console. Use fictional data only.
+Run the following commands from the repository root using Python 3.12 with SQLite FTS5. The public M2 Q&A path stays unchanged. M3 supports the interactive console and an authenticated React workspace. Use fictional data only.
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -13,6 +13,19 @@ python -m src.agents
 See [automatic scheme extraction](scheme-metadata.md) for the three hierarchy levels, standalone job and review queries.
 
 The first command installs LangGraph along with the application dependencies. Building the catalogue indexes the configured corpus, normally docs/searchable_pdfs/official_policy_pdfs. It needs no model or API key. Rebuild when the PDFs or [tag register](../../../data/m3_schemes.tsv) change. The database is generated locally. Build failure leaves the last published file intact. The build skips seed rows when their page anchor is absent. Page matches cannot establish eligibility.
+
+## Agent chat in the web app
+
+Build the React client with `npm run build` inside frontend. From the repository root start `python -m uvicorn api.main:app --host 127.0.0.1 --port 8000` with a single worker. Sign in with an existing administrator account and open **Workspace ? Agent chat**.
+
+- **Conversation** lets you start, switch or delete chats. Try ?My project cost is 10 lakh?, ?Rate is 15%?, then ?Calculate my subsidy?. The tools panel shows key presence only. Planner, memory and tool switches apply to requests from this panel and reset on remount. They are preferences, not server-wide permissions.
+- **Review** shows exact arguments before external calls or uncertain routing. Approve or reject one step at a time. The operator who starts a request can also approve it. Each ticket expires in five minutes and is consumed once. Refresh after an expired request. One active turn per login is supported. Restarting the API drops pending approvals.
+- **Run metrics** summarizes up to 100 turns for this login. Use ?Review this response? before moving to the next question to label success, grounding, unsupported claims and retrieval hits. Each rate excludes its own unrated rows. Execution time omits approval waiting. Cost stays unavailable if any model planner or unpriced tool call prevents a full estimate. A recorded escalation is a stopped workflow, not a ticket sent to a specialist. Offline evaluation runs ten independent checks against the local catalogue.
+- **Scheme catalogue** filters names, levels and evidence. Rebuild replaces the default SQLite snapshot from the configured corpus. Keep other ingestion jobs idle while rebuilding.
+
+Routes are under `/admin/agent` and `/api/admin/agent`. They require an admin bearer token. GET the root for history, settings indicators and metrics. POST /ask with question, conversation UUID, memory, model and enabled tool names. POST /review/{ticket} with a boolean approve. GET or DELETE /sessions/{uuid}, PUT /runs/{uuid} for ratings, POST /evaluate for offline checks and GET or POST /catalogue for inspection or rebuild.
+
+Browser conversations are scoped to the login token and stored in the local session database. A fresh login cannot resume earlier chats. Inactive messages expire after 30 minutes and are removed on session access. Run records have no prompt text and are pruned on dashboard access after eight hours. Use only fictional data. The browser shows the completed plan or pending approval, while the CLI streams step events.
 
 ## Conversation and model planning
 

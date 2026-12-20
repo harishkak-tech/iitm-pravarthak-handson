@@ -26,6 +26,10 @@ An optional OpenAI planner proposes structured steps using the latest message an
 
 Input screening precedes planning. Retrieved policy chunks pass a guard before prompt construction and the guarded path skips answer reuse. Existing prompt delimiters and citation checks separate evidence from instructions. Retrieved content cannot alter the execution plan. Tool results are screened before display. Pattern filters can miss obfuscation and reject legitimate documents containing contact details. Do not treat them as an authorization system.
 
+## Browser integration
+
+The protected admin workspace runs the same graph with a separate conversation namespace for each login. The public Q&A interface remains stateless. A short-lived opaque ticket identifies the precise server-side checkpoint. Resume accepts a boolean decision only. One process owns the pending graphs, so deployments with multiple workers need shared checkpoint storage before serving this workflow. The dashboard separates operational measurements, manual judgments and offline probes.
+
 ## Revisit
 
 Expand the register after specialist validation. Consider more flexible planning if routing tests reveal missed intents. Require authenticated review, privacy review and live provider evaluation before organizational use. Keep the existing RAG endpoint as the fallback for read-only policy questions.

@@ -6,6 +6,7 @@ import './styles.css';
 import { goldenPreset, goldenSets } from './goldenSets.js';
 import { retrievalSummary } from './runHistory.js';
 import './runHistory.css';
+import AgentPanel from './AgentPanel.jsx';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
 
@@ -118,7 +119,8 @@ function Admin({ token, answer, onExpired }) {
   }
   const activeJob = jobs.some(job => ['queued', 'running'].includes(job.status));
   return <section className="admin"><div className="section-title"><div><p className="eyebrow">ADMINISTRATION</p><h2>Workspace</h2></div><button className="quiet" onClick={() => refresh()}>Refresh results</button></div>
-    <nav aria-label="Admin sections">{['Settings and runs', 'Golden evaluations', 'Pipeline runs', 'Answer diagnostics'].map(name => <button key={name} aria-pressed={tab === name} className={tab === name ? 'selected' : 'quiet'} onClick={() => setTab(name)}>{name}</button>)}</nav>
+    <nav aria-label="Admin sections">{['Settings and runs', 'Agent chat', 'Golden evaluations', 'Pipeline runs', 'Answer diagnostics'].map(name => <button key={name} aria-pressed={tab === name} className={tab === name ? 'selected' : 'quiet'} onClick={() => setTab(name)}>{name}</button>)}</nav>
+    {tab === 'Agent chat' && <AgentPanel token={token} onExpired={onExpired} />}
     {error && <p role="alert" className="error">{error}</p>}{message && <p role="status" className="success">{message}</p>}
     {tab === 'Settings and runs' && <div className="card"><h3>Saved application settings</h3>{record ? <>
       <p>Revision {record.revision} · Updated by {record.updated_by}. New questions use saved settings.</p>
