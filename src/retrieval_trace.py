@@ -32,6 +32,14 @@ def event(stage, **fields):
         trace["events"].append(dict(stage=stage, ms=round((time.perf_counter()-trace["start"])*1000), **fields))
 
 
+def agent_event(stage, fallback, **fields):
+    """Mirror sanitized agent decisions to the active timeline and service log."""
+    from src.pipeline.logging_config import get_logger
+    trace = _active.get() or fallback
+    get_logger().info("%s %s", stage, json.dumps(dict(trace_id=trace["id"], **fields)))
+    event(stage, **fields)
+
+
 def arguments(args):
     fields = {}
     for key, value in args.items():

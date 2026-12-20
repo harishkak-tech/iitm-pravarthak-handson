@@ -29,7 +29,7 @@ class PolicyQuestion(Args):
 class RetrievalQuery(PolicyQuestion):
     scheme: str | None = Field(default=None, min_length=2, max_length=160,
         description="Optional exact scheme name for extra candidates during hybrid or lexical reranking. Never a filter.")
-    top_k: int = Field(ge=3, le=40, strict=True)
+    top_k: int = Field(ge=1, le=40, strict=True)
     strategy: Literal["semantic", "lexical", "hybrid"]
     rerank: bool = Field(strict=True)
     source: str | None = Field(default=None, min_length=1, max_length=250)
@@ -66,6 +66,7 @@ class Result(BaseModel):
     cost_usd: float | None = 0
     evidence: list[dict] = Field(default_factory=list)
     retrieved: list[str] = Field(default_factory=list)
+    quarantined: int = 0
     hits: list[dict] = Field(default_factory=list)
     confidence: float = Field(default=1, ge=0, le=1)
 

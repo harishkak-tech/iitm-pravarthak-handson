@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 from time import perf_counter
 
+from src.eval.rag_metrics import execution_failed
 from src.eval.golden import load_golden_set
 from src.eval.judge import judge_answer, judge_config, judge_context
 from src.settings_store import load_settings
@@ -37,7 +38,7 @@ async def measure(entry, arm, judge, enabled, settings):
                escalated=status=="escalated" if arm=="M3" else None,
                hit=expected <= retrieved if expected and entry.answerability=="answerable" else None,
                trace=trace, planner_usage=diagnostics.get("planner"), diagnostics=diagnostics)
-    if status != "completed":
+    if execution_failed(diagnostics, result.reason):
         return dict(row, passed=False)
     context = judge_context(evidence, result.citation_validation, judge["citation_grounding_enabled"])
     try:

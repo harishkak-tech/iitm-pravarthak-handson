@@ -26,7 +26,7 @@ def load_index(rag, strategy):
                     {**c.metadata, "kb_version": version}) for c in chunks], version
 
 
-def ranked(args, rag, snapshot):
+def ranked(args, rag, snapshot, *, stats=None):
     from src.pipeline import pipeline as p
     index, version = snapshot
     settings = rag.retrieval
@@ -63,7 +63,11 @@ def ranked(args, rag, snapshot):
                  for c in eligible if safe(c.text)][:min(k, 5)]
         audit.event("Catalogue hints", candidates=len(hints), version=version)
         hits = [*hits, *hints]
-    if args.rerank:
+    clean_hits = [h for h in hits if all(safe(h[key]) for key in ("text", "source", "chunk_id"))]
+    if stats is not None:
+        stats["quarantined"] = len(hits) - len(clean_hits)
+    hits = clean_hits
+    if args.rerank and hits:
         hits = p.rerank_with_cross_encoder(args.query, hits, top_k=k, model_name=settings.rerank_model)
     hits = hits[:k]
     return hits, p.filter_evidence(hits, settings.rerank_score_threshold if args.rerank else None)
@@ -80,11 +84,18 @@ async def search(args, agent=None):
         snapshot = loaded
         if agent:
             agent.snapshot = snapshot
-    hits, evidence = await asyncio.to_thread(ranked, args, rag, snapshot)
+    stats = {}
+    hits, evidence = await asyncio.to_thread(ranked, args, rag, snapshot, stats=stats)
+    rejected = stats.get("quarantined", 0)
+    if rejected:
+        audit.event("Passages quarantined", count=rejected)
     guard_evidence(evidence)
     audit.passages(args.query, hits, evidence, args.strategy,
                    "local" if args.strategy=="lexical" or not rag.retrieval.use_qdrant else "Qdrant")
-    return Result(text=f"{len(evidence)} passages selected from {len(hits)} results.",
+    summary = f"{len(evidence)} passages selected from {len(hits)} results."
+    if rejected:
+        summary += f" {rejected} unsafe candidates withheld."
+    return Result(text=summary, quarantined=rejected,
                   sources=[h["chunk_id"] for h in evidence], evidence=evidence,
                   retrieved=[h["source"] for h in hits], hits=hits)
 

@@ -7,6 +7,23 @@ import re
 NAMES = ("faithfulness", "answer_relevance", "context_precision", "context_recall")
 
 
+def execution_failed(diagnostics, reason):
+    return bool(diagnostics) and (
+        diagnostics.get("status", "completed") != "completed"
+        or reason in {"citation_rejected", "unsafe_output", "generation_failed"}
+    )
+
+
+def outcome(row):
+    diagnostics = row.get("agent_diagnostics", {})
+    reason = row.get("answer_reason")
+    if execution_failed(diagnostics, reason):
+        return "failed"
+    if diagnostics and reason in {"answered", "evidence_insufficient"}:
+        return "answered" if reason == "answered" else "abstained"
+    return "abstained" if row.get("abstained") else "answered"
+
+
 def _tokens(text):
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
@@ -19,7 +36,7 @@ def score_rows(rows: list[dict], mode: str) -> dict:
     """
     if mode not in {"live", "offline-proxy"}:
         raise ValueError("Metric mode must be live or offline-proxy")
-    eligible = [r for r in rows if r.get("answerability") == "answerable" and not r.get("abstained")]
+    eligible = [r for r in rows if r.get("answerability") == "answerable" and outcome(r) == "answered"]
     if not eligible:
         return {"mode": mode, "n": 0, "aggregates": {n: None for n in NAMES}, "per_row": {}}
     if mode == "live":
@@ -75,20 +92,20 @@ def compute_kpis(rows: list[dict]) -> dict:
     def rate(flags):
         return {"numerator": sum(flags), "denominator": len(flags),
                 "rate": sum(flags) / len(flags) if flags else None}
-    def completed(row):
-        return row.get("agent_diagnostics", {}).get("status", "completed") == "completed"
 
     incomplete = sum(bool(r.get("agent_diagnostics", {}).get("cost_incomplete")) for r in rows)
-    answered = [r for r in rows if completed(r) and not r["abstained"]]
+    answered = [r for r in rows if outcome(r) == "answered"]
     unanswerable = [r for r in rows if r["answerability"] == "unanswerable"]
     answerable = [r for r in rows if r["answerability"] == "answerable"]
     use_rag_seconds = bool(rows) and all(r.get("rag_seconds", 0) > 0 for r in rows)
     latencies = [r["rag_seconds"] if use_rag_seconds else r["elapsed_seconds"] for r in rows]
     return {
-        "task_success": rate([r["pass_fail"] for r in rows]),
+        "task_success": rate([r["pass_fail"] and outcome(r) != "failed" for r in rows]),
+        "execution_failure": rate([outcome(r) == "failed" for r in rows]),
+        "unanswered": rate([outcome(r) != "answered" for r in answerable]),
         "citation_validity": rate([r.get("citation_validation", {}).get("valid", False) for r in answered]),
-        "correct_abstention": rate([completed(r) and r["abstained"] for r in unanswerable]),
-        "false_abstention": rate([r["abstained"] for r in answerable]),
+        "correct_abstention": rate([outcome(r) == "abstained" for r in unanswerable]),
+        "false_abstention": rate([outcome(r) == "abstained" for r in answerable]),
         "grounded_response": rate([(r.get("judge_groundedness") or 0) >= 3 for r in answered]),
         "hallucination": rate([(r.get("judge_groundedness") or 0) < 3 or r["answerability"] == "unanswerable" for r in answered]),
         "latency_p50_seconds": percentile(latencies, .5),

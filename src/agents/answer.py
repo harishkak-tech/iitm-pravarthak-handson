@@ -53,7 +53,8 @@ async def agent_answer(question, *, settings=None, history=None, public=False, e
         citation_validation=final.get("validation", {}),
         reason=reason,
         abstained=state["status"] != "completed" or bool(final and reason != "answered"),
-        retries=sum(max(0, t.get("attempts", 0) - 1) for t in agent.trace),
+        retries=sum(max(0, t.get("attempts", 0) - 1) for t in agent.trace)
+                + sum(a["retries"] for a in state.get("assessments", [])),
         cost_usd=sum(c for c in costs if c is not None),
         retrieval_seconds=sum(t["elapsed"] for t in agent.trace if t["tool"] == "policy"),
         generation_seconds=final.get("elapsed", 0),

@@ -241,7 +241,7 @@ class AgentSettings(BaseModel):
     """Hard bounds for a single LangGraph turn."""
     max_calls: int = Field(10, ge=1, le=20)
     max_rounds: int = Field(5, ge=1, le=10)
-    max_top_k: int = Field(20, ge=3, le=40)
+    max_top_k: int = Field(20, ge=1, le=40)
     max_retries: int = Field(2, ge=0, le=3)
     deadline_seconds: int = Field(120, ge=5, le=300)
     max_cost_usd: float | None = Field(None, gt=0)

@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, Field
 
+from .rag_metrics import execution_failed
 from .judge import JudgeScore, judge_answer, judge_context
 
 
@@ -321,7 +322,11 @@ async def evaluate_golden_set(
             answer_text = getattr(answer, "content", getattr(answer, "text", str(answer)))
             cost_usd = float(getattr(answer, "cost_usd", 0.0) or 0.0)
             retries = int(getattr(answer, "retries", 0) or 0)
-            abstained = is_abstention(answer_text) or bool(getattr(answer,"abstained",False))
+            diagnostics = getattr(answer, "agent_diagnostics", {})
+            failed = execution_failed(diagnostics, getattr(answer, "reason", ""))
+            abstained = bool(getattr(answer, "abstained", False)) and not failed
+            if not diagnostics:
+                abstained = abstained or is_abstention(answer_text)
             retrieved = getattr(answer, "retrieved", [])
             expected_sources = entry.source_documents or ([entry.document] if entry.document else [])
             retrieved_sources = {str(hit.get("source", "")) for hit in retrieved}
@@ -330,8 +335,7 @@ async def evaluate_golden_set(
                 batch_judges[position % batch_size]
                 if batch_answer_fn is not None else await judge_one(entry, answer)
             )
-            diagnostics = getattr(answer, "agent_diagnostics", {})
-            passed = judge.passed and diagnostics.get("status","completed") == "completed"
+            passed = judge.passed and not failed
             for stage, interval in getattr(answer, "stage_intervals", {}).items():
                 stage = stage.partition(":")[0]
                 if stage in stage_intervals:

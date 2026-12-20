@@ -6,12 +6,13 @@ from uuid import uuid4
 from typing import TypedDict
 
 import httpx
+from pydantic import ValidationError
 
 from src import retrieval_trace as audit
 from .hitl import approval
 from .injection_defence import safe, UnsafeEvidence
 from .planner import Step
-from .dynamic import PlanningError, prepare_turn, PlannerMeter, validate
+from .dynamic import EvidenceAssessment, PlanningError, prepare_turn, PlannerMeter, validate, validation_fields
 from . import retrieval
 from .tools import TOOLS, Result, RetrievalQuery
 
@@ -115,6 +116,8 @@ class Agent:
         except TimeoutError:
             return {"steps": [], "results": [], "status": "blocked", "answer": "Planning timed out."}
         except PlanningError as exc:
+            audit.agent_event("Planning failed", self.log_context, error=type(exc.__cause__).__name__,
+                              fields=validation_fields(exc.__cause__))
             return {"steps": [], "results": [], "status": "blocked", "planner": "model",
                     "answer": str(exc)}
         except ValueError as exc:
@@ -181,6 +184,7 @@ class Agent:
                                confidence=step.confidence))
         if step.tool == "policy":
             self.trace[-1].update(
+                quarantined=result.quarantined,
                 retrieved_ids=[audit.clean(h["chunk_id"]) for h in result.hits],
                 selected_ids=[audit.clean(h["chunk_id"]) for h in result.evidence],
             )
@@ -198,9 +202,12 @@ class Agent:
         """Week 16 observation loop with Week 17 bounded reflection."""
         steps = state["steps"]
         remaining = self.limits.max_calls - len(steps)
+        failures = []
+        details = {"retries": 0}
         def decision(action, **fields):
             item = dict(round=state["rounds"], decision=action, **fields)
-            audit.event("Assessment", **item)
+            item.update(details, failures=failures)
+            audit.agent_event("Assessment", self.log_context, **item)
             return {"status":"completed", "assessments":[*state.get("assessments", []), item]}
 
         if not remaining or state["rounds"] >= self.limits.max_rounds or self.exhausted():
@@ -217,15 +224,42 @@ class Agent:
                        evidence=[{"id":h["chunk_id"], "source":h["source"],
                                   "page":(h.get("metadata") or {}).get("page"),
                                   "text":h["text"]} for h in evidence])
-        try:
-            raw = await asyncio.wait_for(self.provider(payload), self.remaining())
-            extra = validate(raw,state["question"],state["context"]) if raw != [] else []
-            if any(s.tool != "policy" for s in extra):
-                raise ValueError("Only corpus retrieval is allowed during reflection.")
-            extra = self.bounded(extra, steps)
-        except Exception as exc:
-            audit.event("Assessment failed", error=type(exc).__name__)
-            return {"status":"blocked", "answer":"Evidence assessment failed. Please retry."}
+        retries = min(1, self.limits.max_retries)
+        for attempt in range(retries + 1):
+            try:
+                raw = await asyncio.wait_for(self.provider(payload), self.remaining())
+                if isinstance(raw, EvidenceAssessment):
+                    details.update(coverage=raw.decision,
+                                   missing_information=[audit.clean(x) for x in raw.missing_information])
+                    if raw.decision == "insufficient":
+                        result = decision("insufficient", passages=len(evidence))
+                        if not any(s.tool == "policy" for s in steps):
+                            result.update(answer="I don't know.",
+                                          final={"reason":"evidence_insufficient", "sources":[]})
+                        return result
+                    raw = [dict(tool="policy", **r.model_dump(exclude_none=True))
+                           for r in raw.retrieval_requests]
+                if isinstance(raw, list) and any(
+                        isinstance(x, dict) and x.get("tool") != "policy" for x in raw):
+                    raise ValueError("Only policy searches allowed")
+                extra = validate(raw, state["question"], state["context"]) if raw != [] else []
+                extra = self.bounded(extra, steps)
+                break
+            except Exception as exc:
+                fields = validation_fields(exc)
+                error = dict(attempt=attempt + 1, error=type(exc).__name__, fields=fields)
+                failures.append(error)
+                audit.agent_event("Assessment failed", self.log_context, **error)
+                if isinstance(exc, ValidationError) and not self.exhausted():
+                    if attempt < retries:
+                        details["retries"] += 1
+                        payload["validation_errors"] = fields
+                        audit.agent_event("Assessment retry", self.log_context, attempt=attempt + 2)
+                        continue
+                    if evidence and any(s.tool == "policy" for s in steps):
+                        return decision("fallback", passages=len(evidence))
+                return {**decision("blocked", passages=len(evidence)), "status":"blocked",
+                        "answer":"Evidence assessment failed. Please retry."}
         if not extra:
             return decision("duplicate stopped" if raw else "finalize", passages=len(evidence))
         audit.plan(extra,"reflection")
@@ -235,7 +269,9 @@ class Agent:
     async def synthesize(self, state):
         evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
         queries = [s.args["query"] for s in state["steps"] if s.tool=="policy"]
-        if not evidence:
+        if not evidence and not any(r.hits for r in state["results"]) and any(r.quarantined for r in state["results"]):
+            return {"status":"blocked", "answer":"No safe passages available."}
+        if not evidence or state["assessments"][-1]["decision"] == "insufficient":
             return {"answer":"I don't know.", "final":{"reason":"evidence_insufficient","sources":[]}}
         if self.exhausted():
             return {"status":"escalated", "answer":"Execution budget exhausted before synthesis."}
@@ -250,7 +286,7 @@ class Agent:
         final["evidence"] = evidence
         self.trace.append(dict(tool="synthesis",cost_usd=final["cost"],elapsed=final["elapsed"],
                                outcome=final["reason"]))
-        audit.event("Synthesis", outcome=final["reason"],cost_usd=final["cost"],
+        audit.agent_event("Synthesis", self.log_context, outcome=final["reason"],cost_usd=final["cost"],
                     evidence=[audit.clean(h["chunk_id"]) for h in evidence],
                     citations=[audit.clean(ref) for ref in final["sources"]])
         return {"answer":final["content"],"final":final}

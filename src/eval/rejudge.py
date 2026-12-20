@@ -7,7 +7,7 @@ import sqlite3
 from time import perf_counter
 
 from .judge import judge_answer, judge_config, judge_context
-from .rag_metrics import compute_kpis
+from .rag_metrics import compute_kpis, outcome
 
 
 async def rejudge(path, run_id, settings, progress):
@@ -26,7 +26,7 @@ async def rejudge(path, run_id, settings, progress):
     config = judge_config(settings)
     for (key, _), row in zip(records, rows):
         if (key != row["id"] or not isinstance(row.get("evidence"), list)
-                or (not row["evidence"] and (row.get("contexts") or not row["abstained"]))
+                or (not row["evidence"] and (row.get("contexts") or outcome(row) == "answered"))
                 or any(not h.get("chunk_id") or not h.get("text") for h in row["evidence"])):
             raise ValueError(f"Missing saved evidence for {key}. No scores were changed.")
 
@@ -39,7 +39,7 @@ async def rejudge(path, run_id, settings, progress):
             source_context=judge_context(row["evidence"], row.get("citation_validation", {}), enabled),
             model=config["model"], use_fake=config["use_fake"], rubric=config["rubric"],
         )
-        completed = row.get("agent_diagnostics", {}).get("status", "completed") == "completed"
+        completed = outcome(row) != "failed"
         row.update(pass_fail=result.passed and completed, judge_pass=result.passed, judge_accuracy=result.accuracy,
                    judge_groundedness=result.groundedness, judge_format=result.format,
                    judge_overall=result.overall, judge_reasoning=result.reasoning)
@@ -53,6 +53,8 @@ async def rejudge(path, run_id, settings, progress):
 
     passed = sum(row["pass_fail"] for row in rows)
     judge_passed = sum(row["judge_pass"] for row in rows)
+    abstentions = sum(outcome(row) == "abstained" for row in rows)
+    summary.update(abstentions=abstentions, abstention_rate=abstentions / total)
     summary.update(passed=passed, pass_rate=passed / total, judge_passed=judge_passed,
                    judge_pass_rate=judge_passed / total, total_judge_seconds=perf_counter() - started,
                    judge_log_path="", kpis=compute_kpis(rows))

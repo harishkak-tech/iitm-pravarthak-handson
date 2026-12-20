@@ -267,12 +267,14 @@ function SavedRunDetails({ run }) {
   const rates = [ ['Task success', 'task_success'], ['Citation validity', 'citation_validity'],
     ['Correct abstention', 'correct_abstention'], ['False abstention', 'false_abstention'],
     ['Grounded responses', 'grounded_response'], ['Hallucination', 'hallucination'] ];
+  if (kpis.execution_failure) rates.push(['Execution failures', 'execution_failure']);
+  if (kpis.unanswered) rates.push(['Unanswered answerable questions', 'unanswered']);
   const flatten = (value, prefix = '') => Object.entries(value || {}).flatMap(([key, item]) => {
     const name = prefix ? `${prefix}.${key}` : key;
     return item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length
       ? flatten(item, name) : [[name, JSON.stringify(item)]];
   });
-  return <section aria-label="Saved run details"><h3>Eight evaluation KPIs · Run {run.id}</h3>
+  return <section aria-label="Saved run details"><h3>Evaluation KPIs · Run {run.id}</h3>
     <div className="kpi-grid">{rates.map(([label, key]) => <div className="kpi" key={key}><span>{label}</span>
       <strong>{number(kpis[key]?.rate == null ? null : kpis[key].rate * 100, '%', 1)}</strong>
       {kpis[key] && <small>{kpis[key].numerator} / {kpis[key].denominator}</small>}</div>)}
