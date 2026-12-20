@@ -6,7 +6,7 @@ import argparse
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from . import metadata_llm
+from . import metadata_llm, metadata_review
 from .scheme_metadata import SCHEMA, extract, normalize
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,7 +81,7 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
         finally:
             db.close()
         yield count
-        path.replace(target)
+        metadata_review.replace(path, target)
         if checkpoint:
             with closing(sqlite3.connect(checkpoint)) as progress, progress:
                 progress.execute("DELETE FROM completed_batches")

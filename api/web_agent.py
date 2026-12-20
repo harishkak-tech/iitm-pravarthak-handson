@@ -17,6 +17,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field, StrictBool
 
 from api.web_admin import require_admin
+from api.metadata_review import router as review_router
 from src.agents import catalogue, session
 from src.agents.agent_loop import Agent
 from src.agents.dynamic import PlannerMeter
@@ -26,6 +27,7 @@ from src.agents.workflow import workflow
 
 load_dotenv(catalogue.ROOT / ".env")
 router = APIRouter(prefix="/admin/agent", tags=["agent"])
+router.include_router(review_router)
 
 
 def identity(token: str = Depends(require_admin)):

@@ -1,0 +1,9 @@
+.metadataReview .reviewQueue {margin-top:16px;max-height:60vh;overflow:auto}
+.metadataReview .reviewQueue button {display:grid;gap:6px;text-align:left;width:100%;margin:4px 0;white-space:normal}
+.metadataReview .reviewColumns {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}
+.metadataReview .reviewColumns>* {min-width:0}
+.metadataReview .reviewText {max-height:58vh;overflow:auto;line-height:1.7;background:#f2f6f3;padding:16px;margin:12px 0;border-radius:12px}
+.metadataReview .reviewColumns fieldset {display:grid;grid-template-columns:minmax(0,1fr);margin:0;min-width:0}
+.metadataReview fieldset label {display:grid;gap:5px;font-weight:600}
+.metadataReview fieldset input,.metadataReview select {width:100%;min-width:0}
+.metadataReview pre {white-space:pre-wrap;overflow-wrap:anywhere}

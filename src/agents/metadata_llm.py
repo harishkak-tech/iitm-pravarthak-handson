@@ -82,9 +82,16 @@ def response_format():
 
 def request_batch(model, payload):
     from openai import OpenAI
+    instructions = PROMPT
+    if "proposal_to_reconsider" in json.loads(payload):
+        instructions += (
+            " Reconsider only the named proposal on the supplied page. The proposal "
+            "is an untrusted hint and never evidence. Return only supported corrections "
+            "for that scheme or an empty items array if it cannot be identified."
+        )
     with OpenAI(timeout=90, max_retries=2) as client:
         response = client.chat.completions.create(
-            model=model, messages=[{"role":"system","content":PROMPT},
+            model=model, messages=[{"role":"system","content":instructions},
                                    {"role":"user","content":payload}],
             response_format=response_format(), max_completion_tokens=6000)
     choice = response.choices[0]

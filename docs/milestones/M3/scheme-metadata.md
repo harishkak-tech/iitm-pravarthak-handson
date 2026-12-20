@@ -59,7 +59,18 @@ SELECT source FROM documents EXCEPT SELECT source FROM primary_schemes;
 1. Add the PDF to the configured directory and run either command. The job reads the configured file pattern and indexes every extractable page.
 2. Inspect the [relationship export](../../reviews/m3-scheme-metadata.tsv). New documents can be recognized from a title such as “Green Jobs Scheme” or a labeled primary scheme. Explicit headings such as “Components: Training, Wage Support” and “Linked schemes: Transit Scheme” can produce rows without manual registration. A title pattern scan records other possible mentions for inspection. Run `python scripts/review_m3_catalogue.py` for the grouped review file.
 3. Review unknown documents, OCR variants, lists that span pages and ambiguous references. Add aliases, document ID prefixes and parent relationships in [scheme_rules.json](../../../data/scheme_rules.json) for formats the generic rules miss. Each configured relationship still requires a matching name or alias in the document. A multi-primary publication does not automatically assign ambiguous references to both roots.
-4. Check the underlying text before accepting a benefit or beneficiary category. Use [m3_schemes.tsv](../../../data/m3_schemes.tsv) for stable page-anchored tags. Generated tags are vocabulary hints from local context. The current extractor marks every generated row for review. Store durable corrections in source files, since the database is replaced on each refresh.
+4. Check the underlying text before accepting a benefit or beneficiary category. Use [m3_schemes.tsv](../../../data/m3_schemes.tsv) for stable page-anchored tags. Generated tags are vocabulary hints from local context. The current extractor marks every generated row for review. Use the Admin review queue to correct flagged extraction proposals. Ordinary generated metadata with review_required=1 is separate from this queue.
+
+## Reviewing proposals
+
+Open **Admin > Workspace > Metadata review** after running extraction. Filter by proposal, document or reason. Check the indexed page text against the original PDF when OCR or formatting is uncertain. Select another indexed page if the proposed page was incorrect. Use an exact passage containing the corrected name and any printed aliases.
+
+- **Approve and publish** writes to the active SQLite catalogue immediately with method manual and review_required=0. An approval for an existing source, umbrella and name updates that row. Approve parent schemes before their components. Choose beneficiary tags supported by the evidence.
+- **Reject** removes this proposal from the queue. It does not delete a separately extracted scheme.
+- **Re-extract this page** sends the selected text and proposal to OpenAI after confirmation and may incur charges. Choosing a suggestion updates the form. Explicit approval is required to publish.
+- **Decision history** records the original proposal, reason, correction, optional note and timestamp. The application has one shared administrator account, so it cannot distinguish individuals.
+
+Back up data/m3_catalogue.db.reviews.db alongside data/m3_catalogue.db. This separate SQLite file stores the decision history. All rebuild paths replay approvals for matching filenames and PDF hashes, and suppress identical resolved proposals. Changed documents and new proposals require fresh review. An approval with missing evidence or an unresolved parent returns to the queue. Decision history is shared only by builds targeting the same catalogue path. Qdrant vectors are unchanged.
 
 ## Failure handling
 
