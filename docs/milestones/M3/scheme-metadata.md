@@ -66,3 +66,9 @@ SELECT source FROM documents EXCEPT SELECT source FROM primary_schemes;
 Run a single writer at a time. The job builds a temporary database, validates text availability and stages all records before vector publication. A PDF failure or failed Qdrant call leaves the prior catalogue intact. A successful replacement drops superseded and removed documents. SQLite file replacement and Qdrant publication are separate operations. If the final file replacement fails, close any application holding the file and rerun the standalone command against the same corpus. Avoid changing source files during ingestion.
 
 Run `python -m pytest -q tests/test_scheme_metadata.py` for new-document detection, nested parent relationships, repeated builds, deleted files and rollback with a simulated Qdrant publisher.
+
+### Resuming a model extraction
+
+The job requests strict JSON output with primary, component and reference levels. It also normalizes common synonyms in returned records. Unknown levels, ambiguous primary relationships and malformed individual proposals go to scheme_review. Invalid batch envelopes and interrupted provider calls still stop publication.
+
+Validated batches are checkpointed beside the catalogue in a .progress.db file. Rerun the same command with the same target after an interruption. Matching batches are reused and checkpoint rows are cleared after successful publication. Keep this file private because it contains model outputs with source excerpts. Runs before checkpoint support cannot be resumed.

@@ -45,6 +45,7 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
             db.execute("CREATE TABLE schemes(name TEXT PRIMARY KEY, source TEXT, page INTEGER, tags TEXT)")
             db.executescript(SCHEMA)
             model, cached = metadata_llm.prepare(db, target)
+            checkpoint = metadata_llm.resume(target, cached) if model else None
             with (ROOT / "data/m3_schemes.tsv").open(encoding="utf8") as stream:
                 seeds = list(csv.DictReader(stream, delimiter="\t"))
             for file in files:
@@ -72,7 +73,7 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
                 if lines:
                     extract(db, file.name, lines)
                     if model:
-                        metadata_llm.enrich(db, file.name, model, cached)
+                        metadata_llm.enrich(db, file.name, model, cached, checkpoint)
             count = db.execute("SELECT count(DISTINCT source) FROM pages").fetchone()[0]
             if count != len(files):
                 raise ValueError("At least one PDF has no extractable text")
@@ -81,6 +82,9 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
             db.close()
         yield count
         path.replace(target)
+        if checkpoint:
+            with closing(sqlite3.connect(checkpoint)) as progress, progress:
+                progress.execute("DELETE FROM completed_batches")
 
 
 def build(directory=PDFS, target=DB, *, corpus_settings=None):
@@ -131,6 +135,9 @@ def hierarchy(umbrella, level, path=DB):
 
 
 def main():
+    import logging
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus-dir", type=Path)
     parser.add_argument("--db", type=Path, default=DB)

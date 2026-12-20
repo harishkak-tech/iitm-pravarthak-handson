@@ -114,3 +114,43 @@ def test_model_enrichment_cache_and_rollback(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         build(tmp_path, target)
     assert target.read_bytes() == before
+
+def test_oci_level_validation_and_resume(tmp_path, monkeypatch):
+    import json
+    from src.agents import metadata_llm
+    monkeypatch.setenv("M3_METADATA_MODE", "llm")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    schema = metadata_llm.response_format()["json_schema"]
+    assert schema["strict"]
+    item = schema["schema"]["properties"]["items"]["items"]
+    assert item["properties"]["level"]["enum"] == ["primary", "component", "reference"]
+    assert set(item["required"]) == set(item["properties"])
+    target = tmp_path / "catalogue.db"
+    for name in ("first", "second"):
+        write_pdf(tmp_path / (name + ".pdf"), "Example Jobs Plan includes Training Grants")
+    calls = []
+
+    def respond(model, payload):
+        calls.append(json.loads(payload)["source"])
+        if len(calls) == 2:
+            raise TimeoutError("interrupted")
+        return json.dumps({"items": [
+            dict(name="Training Grants", level="sub-scheme", umbrella="Example Jobs Plan",
+                 evidence="Training Grants", page=1, aliases=None, tags=None),
+            dict(name="Something", level="unknown", evidence="Something", page=1),
+            dict(name="Example Jobs Plan", level="umbrella", evidence="Example Jobs Plan", page=1),
+            dict(name="Training Grants", level="umbrella", parent="Example Jobs Plan",
+                 evidence="Training Grants", page=1)
+        ]})
+
+    monkeypatch.setattr(metadata_llm, "request_batch", respond)
+    with pytest.raises(TimeoutError):
+        build(tmp_path, target)
+    assert not target.exists()
+    build(tmp_path, target)
+    assert calls == ["first.pdf", "second.pdf", "second.pdf"]
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT DISTINCT name FROM primary_schemes").fetchall() == [("Example Jobs Plan",)]
+        assert db.execute("SELECT count(*) FROM scheme_components").fetchone()[0] == 2
+        assert dict(db.execute("SELECT reason,count(*) FROM scheme_review GROUP BY reason")) == {
+            "invalid fields: level": 2, "ambiguous primary relationship": 2}
