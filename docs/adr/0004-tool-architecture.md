@@ -12,7 +12,7 @@ A top-k query can omit schemes. A text match can also suggest eligibility that t
 
 ## Execution and review
 
-We rejected keyword routing because it required maintaining phrase lists for each tool and handled unfamiliar wording poorly. A raw Python loop demonstrates bounded execution. LangGraph adds visible state transitions, interruption and resumption. Both share validation, one tool registry and error handling. A failed step stops subsequent work. The console presents results separately so that search titles cannot silently override policy evidence.
+We rejected keyword routing because it required maintaining phrase lists for each tool and handled unfamiliar wording poorly. A raw Python loop demonstrates bounded execution. LangGraph adds visible state transitions, interruption and resumption. Both share validation, one tool registry and error handling. A failed step stops subsequent work except when a policy-only plan returns insufficient evidence for one independent search. The remaining schemes still receive separate searches. The console presents results separately so that search titles cannot silently override policy evidence.
 
 A plan contains at most five steps. Transient transport errors, timeouts, rate limits and server errors can trigger two retries for read-only tools. Three consecutive exhausted invocations open the circuit for 30 seconds. One trial tests recovery. Timeouts bound the coroutine wait, not work already running in another thread. Production use would need provider-specific budgets and persistent telemetry.
 

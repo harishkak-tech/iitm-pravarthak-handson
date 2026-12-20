@@ -7,6 +7,8 @@ import { goldenPreset, goldenSets } from './goldenSets.js';
 import { retrievalSummary } from './runHistory.js';
 import './runHistory.css';
 import {appendTurn, chatCommand, readChat, recentContext, saveChat} from './chat.js';
+import TracePanel from './TracePanel.jsx';
+import ExtractionTest from './ExtractionTest.jsx';
 import AgentPanel from './AgentPanel.jsx';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
@@ -79,7 +81,7 @@ function App() {
             <textarea id="question" placeholder={chat.turns.length ? 'What documents do I need?' : 'Who is eligible for PM-KISAN?'}
               disabled={busy} value={question} onChange={e => setQuestion(e.target.value)} required maxLength={10000} />
             <div className="form-footer"><span>Type "clear history" to start over. This tab keeps 10 turns for 30 minutes of inactivity.
-              Recent turns go to OpenAI for follow-ups. Avoid private details.</span>
+              Recent turns go to OpenAI for follow-ups. Admin diagnostics retain queries for up to 8 hours. Avoid private details.</span>
               <button disabled={busy || !question.trim()}>{busy ? 'Preparing answer...' : 'Send'}</button></div>
           </form>
         </section></>}
@@ -158,7 +160,9 @@ function Admin({ token, answer, onExpired }) {
   }
   const activeJob = jobs.some(job => ['queued', 'running'].includes(job.status));
   return <section className="admin"><div className="section-title"><div><p className="eyebrow">ADMINISTRATION</p><h2>Workspace</h2></div><button className="quiet" onClick={() => refresh()}>Refresh results</button></div>
-    <nav aria-label="Admin sections">{['Settings and runs', 'Agent chat', 'Golden evaluations', 'Pipeline runs', 'Answer diagnostics'].map(name => <button key={name} aria-pressed={tab === name} className={tab === name ? 'selected' : 'quiet'} onClick={() => setTab(name)}>{name}</button>)}</nav>
+    <nav aria-label="Admin sections">{['Settings and runs', 'Agent chat', 'Extraction test', 'Retrieval traces', 'Golden evaluations', 'Pipeline runs', 'Answer diagnostics'].map(name => <button key={name} aria-pressed={tab === name} className={tab === name ? 'selected' : 'quiet'} onClick={() => setTab(name)}>{name}</button>)}</nav>
+    {tab === 'Retrieval traces' && <TracePanel token={token} onExpired={onExpired} />}
+    {tab === 'Extraction test' && <ExtractionTest token={token} onExpired={onExpired} />}
     {tab === 'Agent chat' && <AgentPanel activeChat={activeChat} token={token} onExpired={onExpired} />}
     {error && <p role="alert" className="error">{error}</p>}{message && <p role="status" className="success">{message}</p>}
     {tab === 'Settings and runs' && <div className="card"><h3>Saved application settings</h3>{record ? <>

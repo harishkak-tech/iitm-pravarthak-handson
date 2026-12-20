@@ -1510,12 +1510,23 @@ async def ask_rag(
 
     async def timed_answer(text: str) -> RagAnswer:
         started = time.perf_counter()
+        from src import retrieval_trace as audit
         token = _active_settings.set(runtime_settings)
         try:
             answer = await _ask_rag_single(text, **options)
+        except BaseException as exc:
+            if audit.active():
+                audit.event("Search failed", query=audit.clean(text), error=type(exc).__name__)
+            raise
         finally:
             _active_settings.reset(token)
         answer.rag_seconds = time.perf_counter() - started
+        if not audit.active():
+            return answer
+        audit.event("Answer", query=audit.clean(text), reason=answer.reason, abstained=answer.abstained,
+                    sources=[audit.clean(s) for s in answer.sources], cache_hit=answer.cache_hit,
+                    retrieval_s=answer.retrieval_seconds, rerank_s=answer.rerank_seconds,
+                    generation_s=answer.generation_seconds, cost_usd=answer.cost_usd)
         return answer
 
     if isinstance(question, str):
@@ -1655,6 +1666,9 @@ async def _ask_rag_single(
     evidence = select_context(filtered, context_limit,
                               retrieval.max_context_tokens if retrieval.context_budget_enabled else None)
     discarded_ids = [h["chunk_id"] for h in retrieved if h not in evidence]
+    from src import retrieval_trace as audit
+    audit.passages(question, retrieved, evidence, retrieval.strategy,
+                   "Qdrant" if resolved_use_qdrant else "local")
     if evidence_guard is not None:
         evidence_guard(evidence)
     system_msg, user_msg = build_prompt(

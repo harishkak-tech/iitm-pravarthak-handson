@@ -9,6 +9,11 @@ from src.pipeline import pipeline
 from src.pipeline.settings import RagSettings
 
 
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    monkeypatch.setenv("M3_METADATA_MODE", "local")
+
+
 def write_pdf(path, text):
     with pymupdf.open() as doc:
         doc.new_page().insert_text((50, 60), text)
@@ -67,5 +72,44 @@ def test_ingestion_publication_and_rollback(tmp_path, monkeypatch):
     assert target.read_bytes() == before
     (tmp_path / "second.pdf").write_bytes(b"broken")
     with pytest.raises(pymupdf.FileDataError):
+        build(tmp_path, target)
+    assert target.read_bytes() == before
+
+
+def test_model_enrichment_cache_and_rollback(tmp_path, monkeypatch):
+    import json
+    from src.agents import metadata_llm
+    monkeypatch.setenv("M3_METADATA_MODE", "llm")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    target = tmp_path / "metadata.db"
+    write_pdf(tmp_path / "jobs.pdf", "Urban Jobs Scheme (UJS) for urban youth\n"
+              "Training Track is a component of Urban Jobs Scheme\nLinked to PM Vishwakarma")
+    calls = []
+
+    def respond(model, payload):
+        calls.append(payload)
+        return json.dumps({"items": [
+            dict(name="Urban Jobs Scheme", aliases=["UJS", "Fabricated"], level="primary", page=1,
+                 evidence="Urban Jobs Scheme (UJS) for urban youth"),
+            dict(name="Training Track", umbrella="UJS", level="component", page=1,
+                 evidence="Training Track is a component of Urban Jobs Scheme"),
+            dict(name="PM Vishwakarma", umbrella="Urban Jobs Scheme", level="reference", page=1,
+                 evidence="Linked to PM Vishwakarma"),
+            dict(name="Fake Scheme", level="primary", page=1, evidence="Fake Scheme")
+        ]})
+    monkeypatch.setattr(metadata_llm, "request_batch", respond)
+    for _ in range(2):
+        build(tmp_path, target)
+    assert len(calls) == 1
+    assert hierarchy("UJS", "reference", target)[0][0] == "PM Vishwakarma"
+    assert hierarchy("UJS", "component", target)[0][0] == "Training Track"
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT alias FROM scheme_aliases").fetchall() == [("UJS",)]
+        assert db.execute("SELECT count(*) FROM scheme_review").fetchone()[0] == 1
+        assert not db.execute("SELECT name FROM entities WHERE name='Fake Scheme'").fetchall()
+    before = target.read_bytes()
+    monkeypatch.setenv("M3_METADATA_MODEL", "different")
+    monkeypatch.setattr(metadata_llm, "request_batch", lambda *args: "broken")
+    with pytest.raises(ValueError):
         build(tmp_path, target)
     assert target.read_bytes() == before

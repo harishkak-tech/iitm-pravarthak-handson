@@ -142,7 +142,7 @@ export default function AgentPanel({token,onExpired,activeChat}) {
     {view==='Scheme catalogue'&&<>
       <div className="agentLine"><input aria-label="Filter schemes" placeholder="Search schemes, levels or tags" value={filter} onChange={e=>setFilter(e.target.value)}/>
       <button disabled={busy} onClick={()=>action(async()=>{
-        if(window.confirm('Replace the local catalogue from the configured PDFs? Run only when ingestion is idle.')){
+        if(window.confirm('Rebuild the catalogue? By default PDF text will go to OpenAI and API charges may apply. Run only when ingestion is idle.')){
           await call('/catalogue','POST');setCatalogue(await call('/catalogue'))
         }
       })}>Rebuild metadata</button></div>

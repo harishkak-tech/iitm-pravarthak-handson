@@ -6,6 +6,7 @@ import argparse
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from . import metadata_llm
 from .scheme_metadata import SCHEMA, extract, normalize
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,6 +44,7 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
             db.execute("CREATE TABLE documents(source TEXT PRIMARY KEY, digest TEXT)")
             db.execute("CREATE TABLE schemes(name TEXT PRIMARY KEY, source TEXT, page INTEGER, tags TEXT)")
             db.executescript(SCHEMA)
+            model, cached = metadata_llm.prepare(db, target)
             with (ROOT / "data/m3_schemes.tsv").open(encoding="utf8") as stream:
                 seeds = list(csv.DictReader(stream, delimiter="\t"))
             for file in files:
@@ -69,6 +71,8 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
                                    (row["name"], file.name, row["page"], row["tags"]))
                 if lines:
                     extract(db, file.name, lines)
+                    if model:
+                        metadata_llm.enrich(db, file.name, model, cached)
             count = db.execute("SELECT count(DISTINCT source) FROM pages").fetchone()[0]
             if count != len(files):
                 raise ValueError("At least one PDF has no extractable text")
@@ -115,6 +119,10 @@ def discover(terms, path=DB):
 
 def hierarchy(umbrella, level, path=DB):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='scheme_aliases'").fetchone():
+            names = db.execute("SELECT DISTINCT name FROM scheme_aliases WHERE alias=?", (umbrella,)).fetchall()
+            if len(names) == 1:
+                umbrella = names[0][0]
         return db.execute("""
             SELECT name,parent,source,page FROM scheme_metadata
             WHERE umbrella=? COLLATE NOCASE AND level=?
@@ -148,6 +156,8 @@ def main():
                                      else x for x in row])
         for level, count in db.execute("SELECT level,count(*) FROM scheme_metadata GROUP BY level"):
             print(f"{level}: {count}")
+        for table in ("metadata_batches", "scheme_aliases", "scheme_review"):
+            print(table, db.execute(f"SELECT count(*) FROM {table}").fetchone()[0])
         for source, in db.execute("SELECT source FROM documents EXCEPT SELECT source FROM primary_schemes"):
             print("Needs primary review:", source)
     finally:

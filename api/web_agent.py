@@ -7,7 +7,8 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from src import retrieval_trace as audit
 from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
@@ -20,7 +21,7 @@ from src.agents import catalogue, session
 from src.agents.agent_loop import Agent
 from src.agents.dynamic import PlannerMeter
 from src.agents.metrics import summarize
-from src.agents.tools import TOOLS
+from src.agents.tools import TOOLS, PolicyQuestion
 from src.agents.workflow import workflow
 
 load_dotenv(catalogue.ROOT / ".env")
@@ -65,6 +66,7 @@ class Turn:
     pending: dict | None = None
     ticket: str | None = None
     expires: float = 0
+    diagnostic: dict = field(default_factory=dict)
 
 
 turns = {}
@@ -150,11 +152,24 @@ async def clear(sid: UUID, owner=Depends(identity)):
 
 
 async def advance(owner, turn, payload):
+    with audit.capture("Agent chat", payload.get("question", "") if isinstance(payload, dict) else "",
+                       owner, turn.diagnostic) as trace:
+        if turn.pending:
+            audit.event("Approval", tool=turn.pending["tool"], approved=payload.resume)
+        response = await execute_turn(owner, turn, payload)
+        trace["status"] = response["status"]
+        response["trace_id"] = trace["id"]
+        return response
+
+
+async def execute_turn(owner, turn, payload):
     started = time.monotonic()
     try:
         result = await turn.graph.ainvoke(payload, turn.config)
         turn.elapsed += time.monotonic() - started
         plan = [step.tool for step in result["steps"]]
+        if not turn.pending:
+            audit.event("Planner usage", usage=turn.agent.provider.usage)
         if result.get("__interrupt__"):
             turn.pending = result["__interrupt__"][0].value
             turn.expires = time.monotonic() + 300
@@ -245,3 +260,71 @@ def refresh(owner=Depends(identity)):
 async def evaluate_agent(owner=Depends(identity)):
     from scripts.eval_m3 import evaluate
     return await evaluate()
+
+
+class ExtractionTest(BaseModel):
+    scheme: str = Field(min_length=1, max_length=160)
+
+
+@router.post("/extraction")
+def extraction(body: ExtractionTest, owner=Depends(identity)):
+    """Compare extracted scheme names against independent literal PDF page matches."""
+    term = " ".join(body.scheme.split())
+    if not term:
+        raise HTTPException(422, "Enter a scheme name or abbreviation.")
+    if not catalogue.DB.is_file():
+        raise HTTPException(409, "Build the scheme catalogue first.")
+    with closing(sqlite3.connect(catalogue.DB.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("CREATE TEMP TABLE IF NOT EXISTS lookup_aliases(name TEXT, alias TEXT COLLATE NOCASE)")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='scheme_aliases'").fetchone():
+            db.execute("INSERT INTO lookup_aliases SELECT name,alias FROM scheme_aliases WHERE alias=?", (term,))
+        records = db.execute("""
+            SELECT *, count(*) OVER() AS total FROM scheme_metadata
+            WHERE instr(lower(name), lower(?)) OR instr(lower(umbrella), lower(?))
+               OR instr(lower(parent), lower(?))
+            OR name IN (SELECT name FROM lookup_aliases) OR umbrella IN (SELECT name FROM lookup_aliases)
+            ORDER BY lower(name)=lower(?) DESC, level='primary' DESC, source, page, name
+            LIMIT 50""", (term,) * 4).fetchall()
+        pages = db.execute("""
+            SELECT source, page, count(*) OVER() AS total,
+                   substr(body, max(1, instr(lower(body), lower(?))-140), length(?)+320) AS excerpt
+            FROM pages WHERE instr(lower(body), lower(?))
+            ORDER BY source, page LIMIT 25""", (term,) * 3).fetchall()
+    return {"scheme": term, "records": [dict(r) for r in records],
+            "pages": [dict(p) for p in pages]}
+
+
+@router.post("/extraction/retrieve")
+async def test_retrieval(body: PolicyQuestion, owner=Depends(identity)):
+    from src.agents.injection_defence import UnsafeEvidence, safe
+    from src.agents.tools import policy_diagnostics
+
+    if not safe(body.query) or session.PRIVATE.search(body.query):
+        raise HTTPException(400, "Please remove sensitive details, links or unsafe instructions.")
+    try:
+        with audit.capture("Extraction test", body.query, owner):
+            result = await audit.invoke("policy", {"query": body.query}, lambda: policy_diagnostics(body.query))
+    except UnsafeEvidence as exc:
+        raise HTTPException(422, "Evidence screening blocked the retrieved passages.") from exc
+    except Exception as exc:
+        raise HTTPException(502, "Policy retrieval failed. Check the active index and model configuration.") from exc
+    return result.model_dump(exclude={"raw_answer"})
+
+
+@router.get("/traces")
+def traces(owner=Depends(identity)):
+    with audit.connection() as db:
+        return [dict(row) for row in db.execute(
+            """SELECT id,created,channel,question,status,elapsed FROM retrieval_traces
+               WHERE owner IN (?, 'public') ORDER BY created DESC LIMIT 100""", (owner,))]
+
+
+@router.get("/traces/{rid}")
+def trace_detail(rid: UUID, owner=Depends(identity)):
+    with audit.connection() as db:
+        row = db.execute("SELECT events FROM retrieval_traces WHERE id=? AND owner IN (?, 'public')",
+                         (str(rid), owner)).fetchone()
+    if not row:
+        raise HTTPException(404, "Trace unavailable or expired.")
+    return json.loads(row["events"])

@@ -12,7 +12,7 @@ python -m src.agents
 
 See [automatic scheme extraction](scheme-metadata.md) for the three hierarchy levels, standalone job and review queries.
 
-The first command installs LangGraph along with the application dependencies. Building the catalogue indexes the configured corpus, normally docs/searchable_pdfs/official_policy_pdfs. It needs no model or API key. Rebuild when the PDFs or [tag register](../../../data/m3_schemes.tsv) change. The database is generated locally. Build failure leaves the last published file intact. The build skips seed rows when their page anchor is absent. Page matches cannot establish eligibility.
+The first command installs LangGraph along with the application dependencies. Building the catalogue indexes the configured corpus, normally docs/searchable_pdfs/official_policy_pdfs. By default, metadata enrichment sends PDF text to OpenAI and requires OPENAI_API_KEY. Set M3_METADATA_MODE=local for offline extraction. Rebuild when the PDFs or [tag register](../../../data/m3_schemes.tsv) change. The database is generated locally. Build failure leaves the last published file intact. The build skips seed rows when their page anchor is absent. Page matches cannot establish eligibility.
 
 ## Agent chat in the web app
 
@@ -22,6 +22,7 @@ Build the React client with `npm run build` inside frontend. From the repository
 - Type `clear history` or `/clear` as a standalone message to remove the active conversation and its context. Type `new chat` or `/new` to open an empty conversation. Admin conversations remain separately selectable until deleted or expired. Public chat keeps one transcript per tab, so starting a new conversation replaces it. These controls bypass model calls and leave evaluation metrics unchanged.
 - **Review** shows exact arguments before external calls or uncertain routing. Approve or reject one step at a time. The operator who starts a request can also approve it. Each ticket expires in five minutes and is consumed once. Refresh after an expired request. One active turn per login is supported. Restarting the API drops pending approvals.
 - **Run metrics** summarizes up to 100 turns for this login. Use ?Review this response? before moving to the next question to label success, grounding, unsupported claims and retrieval hits. Each rate excludes its own unrated rows. Execution time omits approval waiting. Cost stays unavailable if any model planner or unpriced tool call prevents a full estimate. A recorded escalation is a stopped workflow, not a ticket sent to a specialist. Offline evaluation runs ten independent checks against the local catalogue.
+- **Workspace > Extraction test** compares one name against SQLite scheme names, parents, umbrellas and indexed page text. Check catalogue is local and read-only. Test retrieval runs an independent policy question with cache disabled and citation checks enabled. It may incur API costs. Inspect retrieved passages and answer evidence even on abstention. Neither test uses conversation memory or writes agent metrics.
 - **Scheme catalogue** filters names, levels and evidence. Rebuild replaces the default SQLite snapshot from the configured corpus. Keep other ingestion jobs idle while rebuilding.
 
 Routes are under `/admin/agent` and `/api/admin/agent`. They require an admin bearer token. GET the root for history, settings indicators and metrics. POST /ask with question, conversation UUID, memory and enabled tool names. POST /review/{ticket} with a boolean approve. GET or DELETE /sessions/{uuid}, PUT /runs/{uuid} for ratings, POST /evaluate for offline checks and GET or POST /catalogue for inspection or rebuild.
@@ -85,3 +86,15 @@ python scripts/eval_m3.py
 ```
 
 See [ADR 0004](../../adr/0004-tool-architecture.md), [Week 18 measurements](../../kpi/wk18-snapshot.md) and [DR3 draft](../../../DR3_OnePager.pdf).
+
+
+## Inspect a retrieval
+
+Open **Admin > Workspace > Retrieval traces**, refresh and select **Inspect**. Public chat starts with direct retrieval. Follow-ups can propose up to five independent policy searches. Agent Chat supports the full tool registry. The plan lists proposed steps. The call list contains actual executions, including retries. A denied tool has no call entry. Each call shares its trace ID and order with its response, even when concurrent searches finish in a different order. The timeline shows up to 50 ranked hits and their evidence selection status. Cache hits can omit retrieval.
+
+The UI displays up to 100 recent traces across public chat, the single-question policy API and the current admin session. SQLite keeps at most 500 traces and prunes entries older than eight hours on access. Clearing a chat does not clear diagnostics. Service and file log retention are configured separately. Use fictional data. Redaction is best effort. PINs and amount parameters are masked and response previews stop at 1,000 characters.
+
+From the OCI project root, follow actual tool calls and responses with either command.
+
+    sudo journalctl -u rag-assistant -f -o cat | grep --line-buffered -E 'TOOL_CALL|TOOL_RESPONSE'
+    tail -F logs/pipeline.log | grep --line-buffered -E 'TOOL_CALL|TOOL_RESPONSE'

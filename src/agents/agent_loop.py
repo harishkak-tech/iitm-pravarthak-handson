@@ -2,10 +2,12 @@
 import asyncio
 import time
 from dataclasses import dataclass
+from uuid import uuid4
 from typing import TypedDict
 
 import httpx
 
+from src import retrieval_trace as audit
 from .hitl import approval
 from .injection_defence import safe, UnsafeEvidence
 from .planner import Step
@@ -35,6 +37,7 @@ class Circuit:
 class Agent:
     def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=propose):
         self.trace = []
+        self.log_context = {"id": str(uuid4())}
         self.attempts = 0
         self.session, self.provider = session, provider
         self.tools = tools if tools is not None else TOOLS
@@ -44,8 +47,10 @@ class Agent:
 
     async def prepare(self, state):
         self.trace.clear()
+        self.log_context = {"id": str(uuid4())}
         try:
             steps, context, planner, response = await prepare_turn(state["question"], self.session, self.provider, self.tools)
+            audit.plan(steps, planner)
             if any(step.tool not in self.tools for step in steps):
                 raise ValueError("A required tool is disabled. Check the agent settings.")
             if response:
@@ -73,7 +78,9 @@ class Agent:
             for retry in range(3):
                 self.attempts = retry + 1
                 try:
-                    result = await asyncio.wait_for(tool.call(step.args), self.timeout)
+                    result = await audit.invoke(step.tool, step.args,
+                        lambda: asyncio.wait_for(tool.call(step.args), self.timeout),
+                        attempt=self.attempts, fallback=self.log_context)
                     breaker.failures = breaker.until = 0
                     return result
                 except UnsafeEvidence:
@@ -109,8 +116,13 @@ class Agent:
                                attempts=self.attempts, outcome=result.error or "ok",
                                cost_usd=result.cost_usd, sources=len(result.sources),
                                confidence=step.confidence))
+        audit.event("Tool result", **self.trace[-1])
         status = "running"
-        if result.error:
+        if (result.error == "insufficient_evidence" and len(state["steps"]) > 1
+                and all(s.tool == "policy" for s in state["steps"])):
+            if len(results) + 1 == len(state["steps"]):
+                status = "completed" if any(not r.error for r in results) else "escalated"
+        elif result.error:
             status = "escalated"
         elif len(results) + 1 == len(state["steps"]):
             status = "completed"
@@ -124,7 +136,8 @@ class Agent:
         for step, result in zip(state["steps"], state["results"]):
             if not safe(result.text):
                 return {"status": "blocked", "answer": "Unsafe output withheld."}
-            parts.append(f"{step.tool}: {result.text}")
+            label = step.args["query"] if step.tool == "policy" and len(state["steps"]) > 1 else step.tool
+            parts.append(f"{label}: {result.text}")
         if state["status"] == "escalated":
             parts.append("Stopped. Review the unresolved step with a specialist.")
         return {"answer": "\n\n".join(parts)}

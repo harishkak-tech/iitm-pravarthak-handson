@@ -21,7 +21,11 @@ python -m src.agents "components of Mission Shakti"
 python -m src.agents "references for PMAY-U 2.0"
 ```
 
-The standalone command requires no embedding, generation or Qdrant calls. Both commands accept --corpus-dir. For a separate snapshot use --db with the standalone job or --catalogue-db with ingestion. Use a dedicated database per corpus. The default destination is shared regardless of the Qdrant collection name. Use searchable PDFs or configure the existing OCR fallback for scans.
+The standalone command skips embeddings and Qdrant. By default both jobs use OpenAI for scheme identification alongside local rules. This sends PDF text to the provider and may incur charges. Set OPENAI_API_KEY and optionally M3_METADATA_MODEL (default gpt-4o-mini). Use M3_METADATA_MODE=local for offline rule extraction only. A local-only rebuild replaces any prior LLM enrichment, so use a separate target for comparisons.
+
+The staged database caches model responses in metadata_batches and reuses matching batches from the last published snapshot when the text, prompt, model and document context match. Evidence must appear on the cited page. Check scheme_aliases for printed abbreviations and scheme_review for unresolved or rejected proposals. Accepted rows retain review_required=1. A matching quote cannot prove the classification. Invalid response structure or provider failure stops publication.
+
+ Both commands accept --corpus-dir. For a separate snapshot use --db with the standalone job or --catalogue-db with ingestion. Use a dedicated database per corpus. The default destination is shared regardless of the Qdrant collection name. Use searchable PDFs or configure the existing OCR fallback for scans.
 
 ## SQLite records
 

@@ -158,13 +158,17 @@ async def nearby(args):
                   error=None if places else "no_match", cost_usd=unit_price("PLACES_USD_PER_CALL"))
 
 
-async def rag(args):
+async def policy_diagnostics(query):
     from src.pipeline.pipeline import ask_rag, load_settings
     settings = load_settings().rag.model_copy(deep=True)
     settings.semantic_cache.enabled = False
     settings.citation_prompt_enabled = True
     settings.validate_answer_citations = True
-    answer = await ask_rag(args.query, rag_settings=settings, evidence_guard=guard_evidence)
+    return await ask_rag(query, rag_settings=settings, evidence_guard=guard_evidence)
+
+
+async def rag(args):
+    answer = await policy_diagnostics(args.query)
     ok = bool(answer.sources) and not answer.abstained
     return Result(text=answer.content if ok else "Insufficient cited evidence.",
                   sources=answer.sources if ok else [], confidence=1 if ok else 0,

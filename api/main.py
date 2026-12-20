@@ -25,6 +25,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from fastapi import FastAPI, HTTPException
+from src import retrieval_trace as audit
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -143,12 +144,21 @@ class ChatQuestion(Question):
 
 @app.post("/chat", response_model=SingleAnswer)
 async def chat(q: ChatQuestion) -> SingleAnswer:
+    with audit.capture("Public chat", q.question) as trace:
+        audit.event("Input", history_turns=min(5, len(q.history)))
+        result = await resolve_chat(q)
+        trace["status"] = result.reason
+        return result
+
+
+async def resolve_chat(q):
     """Resolve follow-ups against recent dialogue. Only the corpus can supply evidence."""
     from src.agents.dynamic import PlannerMeter, validate
     from src.agents.injection_defence import safe
     from src.agents.session import PRIVATE
 
     if not q.history:
+        audit.event("Direct policy retrieval", planner="none")
         return await ask_single_rag(q)
     if not safe(q.question) or PRIVATE.search(q.question):
         raise HTTPException(400, "Please rephrase without private details or links.")
@@ -162,21 +172,64 @@ async def chat(q: ChatQuestion) -> SingleAnswer:
         raw = await meter({"question": q.question, "history": history[-5:],
                            "enabled_tools": ["policy"]})
         steps = validate(raw, q.question, {})
-        if len(steps) != 1 or steps[0].tool != "policy":
-            raise ValueError("Expected one policy question")
-        query = Question(question=steps[0].args["query"])
+        if any(step.tool != "policy" for step in steps):
+            raise ValueError("Policy questions only")
+        audit.plan(steps, "OpenAI")
+        audit.event("Planner usage", usage=meter.usage)
+        queries = list(dict.fromkeys(step.args["query"] for step in steps))
     except Exception as exc:
         raise HTTPException(503, "Could not resolve this follow-up. Retry or start a new chat.") from exc
-    result = await ask_single_rag(query)
+    if len(queries) > 1:
+        return await scheme_details(q.question, queries, meter.cost or 0)
+    result = await ask_single_rag(Question(question=queries[0]))
     result.question = q.question
     result.cost_usd += meter.cost or 0
     return result
 
 
+async def scheme_details(question, queries, cost):
+    """Keep evidence and failures separate across independent policy searches."""
+    from src.agents.tools import policy_diagnostics
+    limit = asyncio.Semaphore(2)
+
+    async def search(query):
+        async with limit:
+            try:
+                return await audit.invoke("policy", {"query": query},
+                    lambda: asyncio.wait_for(policy_diagnostics(query), timeout=45))
+            except Exception as exc:
+                log.warning("Scheme retrieval failed (%s)", type(exc).__name__)
+                return None
+
+    answers = await asyncio.gather(*(search(query) for query in queries))
+    sections, sources, retrieved, evidence, checks = [], [], [], [], []
+    retries = supported = 0
+    for query, answer in zip(queries, answers):
+        text = "Retrieval unavailable. Retry this scheme separately."
+        if answer is not None:
+            cost += answer.cost_usd
+            retries += answer.retries
+            retrieved.extend(answer.retrieved)
+            evidence.extend(answer.evidence)
+            checks.append({"query": query, "validation": answer.citation_validation})
+            text = "Insufficient cited evidence in the corpus."
+            if answer.sources and not answer.abstained:
+                supported += 1
+                sources.extend(answer.sources)
+                text = answer.content + "\n\nSources: " + ", ".join(answer.sources)
+        sections.append("### " + query + "\n\n" + text)
+    return SingleAnswer(question=question, content="\n\n".join(sections),
+                        sources=list(dict.fromkeys(sources)), cost_usd=cost, retries=retries,
+                        retrieved=retrieved, evidence=evidence, citation_validation={"per_query": checks},
+                        abstained=not supported, reason="answered" if supported == len(queries)
+                        else "partial" if supported else "insufficient_evidence")
+
+
 @app.post("/ask_rag", response_model=SingleAnswer)
 async def ask_single_rag(q: Question) -> SingleAnswer:
     """Answer one question and include retrieved evidence for inspection."""
-    pipeline_ans = await _ask_rag(q.question)
+    with audit.capture("Policy API", q.question):
+        pipeline_ans = await audit.invoke("policy", {"query": q.question}, lambda: _ask_rag(q.question))
     return SingleAnswer(
         question=q.question,
         content=pipeline_ans.content,
