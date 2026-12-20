@@ -39,7 +39,8 @@ async def rejudge(path, run_id, settings, progress):
             source_context=judge_context(row["evidence"], row.get("citation_validation", {}), enabled),
             model=config["model"], use_fake=config["use_fake"], rubric=config["rubric"],
         )
-        row.update(pass_fail=result.passed, judge_pass=result.passed, judge_accuracy=result.accuracy,
+        completed = row.get("agent_diagnostics", {}).get("status", "completed") == "completed"
+        row.update(pass_fail=result.passed and completed, judge_pass=result.passed, judge_accuracy=result.accuracy,
                    judge_groundedness=result.groundedness, judge_format=result.format,
                    judge_overall=result.overall, judge_reasoning=result.reasoning)
 
@@ -51,8 +52,9 @@ async def rejudge(path, run_id, settings, progress):
         progress(min(offset + batch, total), total)
 
     passed = sum(row["pass_fail"] for row in rows)
-    summary.update(passed=passed, pass_rate=passed / total, judge_passed=passed,
-                   judge_pass_rate=passed / total, total_judge_seconds=perf_counter() - started,
+    judge_passed = sum(row["judge_pass"] for row in rows)
+    summary.update(passed=passed, pass_rate=passed / total, judge_passed=judge_passed,
+                   judge_pass_rate=judge_passed / total, total_judge_seconds=perf_counter() - started,
                    judge_log_path="", kpis=compute_kpis(rows))
     for kind in ("answerable", "unanswerable"):
         group = [row for row in rows if row["answerability"] == kind]

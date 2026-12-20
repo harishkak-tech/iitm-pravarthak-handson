@@ -153,76 +153,21 @@ async def chat(q: ChatQuestion) -> SingleAnswer:
 
 async def resolve_chat(q):
     """Resolve follow-ups against recent dialogue. Only the corpus can supply evidence."""
-    from src.agents.dynamic import PlannerMeter, validate
+    from src.agents.answer import agent_answer
     from src.agents.injection_defence import safe
     from src.agents.session import PRIVATE
 
-    if not q.history:
-        audit.event("Direct policy retrieval", planner="none")
-        return await ask_single_rag(q)
     if not safe(q.question) or PRIVATE.search(q.question):
         raise HTTPException(400, "Please rephrase without private details or links.")
     history = []
-    for turn in q.history:
+    for turn in q.history[-5:]:
         if safe(turn.question) and not PRIVATE.search(turn.question):
             answer = turn.answer if safe(turn.answer) and not PRIVATE.search(turn.answer) else ""
             history.append([turn.question, answer])
-    meter = PlannerMeter()
-    try:
-        raw = await meter({"question": q.question, "history": history[-5:],
-                           "enabled_tools": ["policy"]})
-        steps = validate(raw, q.question, {})
-        if any(step.tool != "policy" for step in steps):
-            raise ValueError("Policy questions only")
-        audit.plan(steps, "OpenAI")
-        audit.event("Planner usage", usage=meter.usage)
-        queries = list(dict.fromkeys(step.args["query"] for step in steps))
-    except Exception as exc:
-        raise HTTPException(503, "Could not resolve this follow-up. Retry or start a new chat.") from exc
-    if len(queries) > 1:
-        return await scheme_details(q.question, queries, meter.cost or 0)
-    result = await ask_single_rag(Question(question=queries[0]))
-    result.question = q.question
-    result.cost_usd += meter.cost or 0
-    return result
-
-
-async def scheme_details(question, queries, cost):
-    """Keep evidence and failures separate across independent policy searches."""
-    from src.agents.tools import policy_diagnostics
-    limit = asyncio.Semaphore(2)
-
-    async def search(query):
-        async with limit:
-            try:
-                return await audit.invoke("policy", {"query": query},
-                    lambda: asyncio.wait_for(policy_diagnostics(query), timeout=45))
-            except Exception as exc:
-                log.warning("Scheme retrieval failed (%s)", type(exc).__name__)
-                return None
-
-    answers = await asyncio.gather(*(search(query) for query in queries))
-    sections, sources, retrieved, evidence, checks = [], [], [], [], []
-    retries = supported = 0
-    for query, answer in zip(queries, answers):
-        text = "Retrieval unavailable. Retry this scheme separately."
-        if answer is not None:
-            cost += answer.cost_usd
-            retries += answer.retries
-            retrieved.extend(answer.retrieved)
-            evidence.extend(answer.evidence)
-            checks.append({"query": query, "validation": answer.citation_validation})
-            text = "Insufficient cited evidence in the corpus."
-            if answer.sources and not answer.abstained:
-                supported += 1
-                sources.extend(answer.sources)
-                text = answer.content + "\n\nSources: " + ", ".join(answer.sources)
-        sections.append("### " + query + "\n\n" + text)
-    return SingleAnswer(question=question, content="\n\n".join(sections),
-                        sources=list(dict.fromkeys(sources)), cost_usd=cost, retries=retries,
-                        retrieved=retrieved, evidence=evidence, citation_validation={"per_query": checks},
-                        abstained=not supported, reason="answered" if supported == len(queries)
-                        else "partial" if supported else "insufficient_evidence")
+    result = await agent_answer(q.question, history=history, public=True)
+    if result.reason in ("blocked","escalated"):
+        raise HTTPException(503, result.content)
+    return SingleAnswer.model_validate(result.model_dump())
 
 
 @app.post("/ask_rag", response_model=SingleAnswer)

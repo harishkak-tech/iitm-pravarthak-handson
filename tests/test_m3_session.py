@@ -67,7 +67,7 @@ def test_followup_uses_structured_context(tmp_path):
     seen = []
     async def model(payload):
         seen.append(payload)
-        return [{"tool": "policy", "args": {"query": "Is PMEGP available in urban areas?"}, "confidence": .4}]
+        return [{"tool": "policy", "args": {"query": "Is PMEGP available in urban areas?", "strategy": "hybrid", "top_k": 8, "rerank": True}, "confidence": .4}]
     state = asyncio.run(Agent(session=s, provider=model).run("Is it available in urban areas?"))
     assert seen[0]["summary"]["geography"] == "urban"
     assert seen[0]["history"][0][0] == "Explain PMEGP"

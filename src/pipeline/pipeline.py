@@ -109,6 +109,7 @@ class RagAnswer(BaseModel):
     stage_intervals: dict[str, tuple[float, float]] = Field(default_factory=dict, exclude=True)
 
     question: str
+    agent_diagnostics: dict[str, Any] = Field(default_factory=dict)
     cache_hit: bool = False
     cache_similarity: float | None = None
     content: str

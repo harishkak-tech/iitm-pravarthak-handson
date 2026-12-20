@@ -75,7 +75,11 @@ def compute_kpis(rows: list[dict]) -> dict:
     def rate(flags):
         return {"numerator": sum(flags), "denominator": len(flags),
                 "rate": sum(flags) / len(flags) if flags else None}
-    answered = [r for r in rows if not r["abstained"]]
+    def completed(row):
+        return row.get("agent_diagnostics", {}).get("status", "completed") == "completed"
+
+    incomplete = sum(bool(r.get("agent_diagnostics", {}).get("cost_incomplete")) for r in rows)
+    answered = [r for r in rows if completed(r) and not r["abstained"]]
     unanswerable = [r for r in rows if r["answerability"] == "unanswerable"]
     answerable = [r for r in rows if r["answerability"] == "answerable"]
     use_rag_seconds = bool(rows) and all(r.get("rag_seconds", 0) > 0 for r in rows)
@@ -83,14 +87,15 @@ def compute_kpis(rows: list[dict]) -> dict:
     return {
         "task_success": rate([r["pass_fail"] for r in rows]),
         "citation_validity": rate([r.get("citation_validation", {}).get("valid", False) for r in answered]),
-        "correct_abstention": rate([r["abstained"] for r in unanswerable]),
+        "correct_abstention": rate([completed(r) and r["abstained"] for r in unanswerable]),
         "false_abstention": rate([r["abstained"] for r in answerable]),
         "grounded_response": rate([(r.get("judge_groundedness") or 0) >= 3 for r in answered]),
         "hallucination": rate([(r.get("judge_groundedness") or 0) < 3 or r["answerability"] == "unanswerable" for r in answered]),
         "latency_p50_seconds": percentile(latencies, .5),
         "latency_p95_seconds": percentile(latencies, .95),
         "latency_measure": "rag_wall_seconds" if use_rag_seconds else "allocated_eval_row_elapsed_seconds",
-        "mean_generation_cost_usd": sum(r["cost_usd"] for r in rows) / len(rows) if rows else None,
+        "mean_generation_cost_usd": sum(r["cost_usd"] for r in rows) / len(rows) if rows and not incomplete else None,
+        "incomplete_cost_rows": incomplete,
     }
 
 

@@ -1,6 +1,6 @@
 # Week 18 · Single-agent policy assistant
 
-Run the following commands from the repository root using Python 3.12 with SQLite FTS5. The public M2 Q&A path stays unchanged. M3 supports the interactive console and an authenticated React workspace. Use fictional data only.
+Run the following commands from the repository root using Python 3.12 with SQLite FTS5. M2 remains available through /ask_rag. Public chat uses the M3 graph with only corpus retrieval enabled. M3 supports the interactive console and an authenticated React workspace. Use fictional data only.
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -32,7 +32,7 @@ Browser conversations are scoped to the login token and stored in the local sess
 
 ## Conversation and model planning
 
-Run `python -m src.agents --session demo` for a named conversation. The planner uses OPENAI_API_KEY and M3_PLANNER_MODEL (default gpt-4o-mini) and may incur charges. It sends the current request, structured summary and recent history to OpenAI before reviewing proposed tool calls. Use fictional inputs only. Process variables take precedence over the project .env file. OpenAI selects tools in Agent Chat, the CLI and live M3 evaluation. Missing credentials, provider errors and invalid plans stop execution. The offline checks use a deterministic fixture and do not measure LLM routing accuracy. Both raw and graph execution use the same planner.
+Run `python -m src.agents --session demo` for a named conversation. The planner uses OPENAI_API_KEY and M3_PLANNER_MODEL (default gpt-4o-mini) and may incur charges. It sends the current request, structured summary and recent history to OpenAI before reviewing proposed tool calls. Use fictional inputs only. Process variables take precedence over the project .env file. OpenAI selects tools in Agent Chat, the CLI and live M3 evaluation. Missing credentials, provider errors and invalid plans stop execution. The offline checks use a deterministic fixture and do not measure LLM routing accuracy. The --raw flag only hides graph events. All turns run through LangGraph.
 
 Try ?My project cost is 10 lakh?, ?Rate is 15%? and ?Calculate my subsidy? as separate turns. Changing scheme resets the profile. Geography or beneficiary corrections discard the previous rate. Reconfirm the applicable rate before calculating. Structured extraction handles common English patterns and is not a general eligibility engine.
 
@@ -50,12 +50,12 @@ Try ?My project cost is 10 lakh?, ?Rate is 15%? and ?Calculate my subsidy? as se
 | List schemes for industries | Returns sector references. Use discover business for enterprise support. |
 | discover urban youth | Filters tags with AND, then searches all indexed pages for both terms. |
 | discover disability | Checks targeted support. Try alternate terms if the document vocabulary differs. |
-| Explain PMEGP eligibility | Calls the existing RAG service in process with its configured model and index. Follow with “Is it available in cities?” in the same console. |
+| Explain PMEGP eligibility | Searches for policy passages and checks coverage before generating a cited answer. Follow with “Is it available in cities?” in the same console. |
 | Calculate 15% of 200000 | Calculates a supplied percentage using decimal arithmetic. The user must verify the applicable rate. |
 | Latest PMEGP notification | Shows the Tavily search arguments before sending. Only HTTPS results on gov.in or nic.in subdomains are shown. |
 | Nearest post office 600001 | Shows the Google Places request before sending. Results are text matches, not a distance ranking or proof of authorization. |
 
-Describe independent steps in natural language. The planner accepts up to five. It does not derive a rate from policy wording or automatically turn search results into actions. Type yes to approve a displayed request. Refusal or EOF stops the remaining plan. A local operator controls this demonstration. There is no authenticated remote reviewer or durable approval queue. Use /clear to drop the remembered identifier and /quit to exit.
+Describe independent steps in natural language. The planner proposes up to five calls per round. It does not derive a rate from policy wording or automatically turn search results into actions. Type yes to approve a displayed request. Refusal or EOF stops the remaining plan. A local operator controls this demonstration. There is no authenticated remote reviewer or durable approval queue. Use /clear to drop the remembered identifier and /quit to exit.
 
 For external tools, supply TAVILY_API_KEY and GOOGLE_PLACES_API_KEY via the process environment. Consult the [Tavily search contract](https://docs.tavily.com/documentation/api-reference/endpoint/search) and [Google Places Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search). External requests may incur fees. An ordinary policy question uses the existing application configuration and may call a paid model. Keep identifiers and private facts out of prompts. PIN input is manual. No GPS tracking occurs.
 
@@ -71,10 +71,10 @@ For each candidate, verify the administering authority, exact scheme, direct ver
 |---|---|
 | W12 notebooks 1–2 | Trace plan and execution events, retain raw measurement rows |
 | W13 notebooks 1–2 | Typed tool boundary and fixed tool-call tests |
-| W14 notebooks 1–2 | Raw Python execution loop, transient versus permanent errors and circuit breaker |
+| W14 notebooks 1–2 | Bounded execution, transient versus permanent errors and circuit breaker |
 | W15 notebook 2 | Scoped memory with expiry and explicit clearing |
-| W16 notebook 2 | Typed StateGraph, conditional routing and deterministic guardrails |
-| W17 notebooks 1–2 | Plan and execute steps, stream updates, interrupt and resume with an in-memory checkpoint |
+| W16 notebook 2 | Typed StateGraph, tool observations, conditional routing and budget checks |
+| W17 notebooks 1–2 | Plan, execute, reflect, revise and resume an approved step from a checkpoint |
 | W18 notebooks 1–2 | Screen prompts, retrieved context, tool parameters and output |
 
 The weekly notebooks remain unchanged. OpenAI is the sole tool planner. Offline checks replay fixed responses without selecting tools. Worker agents and corpus partitioning are outside this milestone.
@@ -82,18 +82,45 @@ The weekly notebooks remain unchanged. OpenAI is the sole tool planner. Offline 
 ## Verification
 
 ```powershell
-python -m pytest -q tests/test_m3.py tests/test_injection_defence.py
+python -m pytest -q tests/test_m3.py tests/test_injection_defence.py tests/test_agent_retrieval.py tests/test_public_chat.py tests/test_web_agent.py
 python scripts/eval_m3.py
 ```
 
 See [ADR 0004](../../adr/0004-tool-architecture.md), [Week 18 measurements](../../kpi/wk18-snapshot.md) and [DR3 draft](../../../DR3_OnePager.pdf).
 
 
+## Agent-controlled retrieval
+
+For a follow-up such as "Give me more details about these schemes", the planner uses recent history to identify the schemes. It proposes a separate query per scheme. The policy tool returns passages. The planner sees searches, source identifiers and text and can ask for more evidence. For instance, an initial semantic search might find a benefit but omit required documents. A second query can search for the document checklist by keyword on a specific page. The graph generates one answer from the combined evidence and checks citation IDs. Previous answers cannot supply evidence.
+
+Every search specifies strategy (semantic, lexical BM25 or hybrid fusion), top_k and rerank. Source and page are optional. With versioned Qdrant, the agent pins one published version per turn and loads text for BM25 when needed. The graph bypasses the semantic answer cache. A catalogue-only list, independent calculation or approved external lookup can finish without corpus generation.
+
+**Settings and runs > Agent** controls the limits. Defaults allow five rounds, ten tool calls, two transient retries, 20 returned passages per search, 32,000 evidence characters and 120 active seconds. A normalized duplicate does not consume another search. The optional cost gate checks known charges before continuing. A call already in progress may exceed it. See [ADR 0004](../../adr/0004-tool-architecture.md) for trade-offs.
+
+## Separate M2 and M3 golden runs
+
+In **Admin > Settings and runs > Golden > Evaluation mode**, select **M2 - Standard RAG** or **M3 - LangGraph agent**. Save and launch a new run. Rejudging an older run only rescores its stored answer. Older runs without an explicit mode remain unlabelled. Each M3 question starts with a fresh graph and no chat history. Full tool selection is enabled. Unattended runs deny approval requests. Use public chat separately for policy-only and conversational tests.
+
+The examples below can incur OpenAI charges. M3 requires live answer generation and OPENAI_API_KEY. Start small and select the same corpus, question file, judge, generation model and grounding rubric. Disable the M2 answer cache for comparisons. Each command saves a separate run in the configured results database. Use distinct export paths to retain both files.
+
+```bash
+python scripts/run_golden_set.py --mode standard --limit 5 --rows-out docs/runs/m2.jsonl --summary-out docs/runs/m2-summary.json
+python scripts/run_golden_set.py --mode agentic --limit 5 --rows-out docs/runs/m3.jsonl --summary-out docs/runs/m3-summary.json
+```
+
+For a paired live report on the official policy set, run the command below with a new output path. It alternates arm order, disables answer caching and requires live judging. This separate JSON report does not populate Admin run history.
+
+```bash
+python scripts/eval_agent_golden.py --live --limit 5 --output docs/runs/paired-m2-m3.json
+```
+
+Compare source coverage, groundedness, pass rate, latency, retries, calls and cost. Inspect individual failures before increasing the sample. A retrieval hit requires all expected source documents among the retrieved chunks. Check the selected evidence and actual citations separately. M3 diagnostics include the plan, execution order, per-search IDs, assessment decisions, planner usage and incomplete-cost flag. Treat incomplete totals as lower bounds. Judge charges are separate. Offline fixtures test routing and enforcement, and provide no live quality estimate.
+
 ## Inspect a retrieval
 
-Open **Admin > Workspace > Retrieval traces**, refresh and select **Inspect**. Public chat starts with direct retrieval. Follow-ups can propose up to five independent policy searches. Agent Chat supports the full tool registry. The plan lists proposed steps. The call list contains actual executions, including retries. A denied tool has no call entry. Each call shares its trace ID and order with its response, even when concurrent searches finish in a different order. The timeline shows up to 50 ranked hits and their evidence selection status. Cache hits can omit retrieval.
+Open **Admin > Workspace > Retrieval traces**, refresh and select **Inspect**. Public chat uses the planner even on the first question. Look for Plan, Retrieval, Assessment and Synthesis events. Agent Chat supports the full tool registry. The plan lists proposed steps. The call list contains actual executions, including retries. A denied tool has no call entry. Each call shares its trace ID and order with its response, even when concurrent searches finish in a different order. The timeline shows up to 50 ranked hits and their evidence selection status. M2 cache hits can omit retrieval.
 
-The UI displays up to 100 recent traces across public chat, the single-question policy API and the current admin session. SQLite keeps at most 500 traces and prunes entries older than eight hours on access. Clearing a chat does not clear diagnostics. Service and file log retention are configured separately. Use fictional data. Redaction is best effort. PINs and amount parameters are masked and response previews stop at 1,000 characters.
+The UI displays up to 100 recent traces across public chat, the single-question policy API, M3 golden runs and the current admin session. SQLite keeps at most 500 traces and prunes entries older than eight hours on access. Clearing a chat does not clear diagnostics. Service and file log retention are configured separately. Use fictional data. Redaction is best effort. PINs and amount parameters are masked and response previews stop at 1,000 characters.
 
 From the OCI project root, follow actual tool calls and responses with either command.
 

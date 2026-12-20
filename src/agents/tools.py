@@ -26,6 +26,14 @@ class PolicyQuestion(Args):
     query: str = Field(min_length=2, max_length=1000)
 
 
+class RetrievalQuery(PolicyQuestion):
+    top_k: int = Field(ge=3, le=40, strict=True)
+    strategy: Literal["semantic", "lexical", "hybrid"]
+    rerank: bool = Field(strict=True)
+    source: str | None = Field(default=None, min_length=1, max_length=250)
+    page: int | None = Field(default=None, ge=1, le=100000)
+
+
 class Nearby(Args):
     service: Literal["passport office", "aadhaar centre", "government hospital", "post office", "epfo office"]
     pin: str = Field(pattern=r"^[1-9][0-9]{5}$")
@@ -56,6 +64,7 @@ class Result(BaseModel):
     cost_usd: float | None = 0
     evidence: list[dict] = Field(default_factory=list)
     retrieved: list[str] = Field(default_factory=list)
+    hits: list[dict] = Field(default_factory=list)
     confidence: float = Field(default=1, ge=0, le=1)
 
 
@@ -167,13 +176,9 @@ async def policy_diagnostics(query):
     return await ask_rag(query, rag_settings=settings, evidence_guard=guard_evidence)
 
 
-async def rag(args):
-    answer = await policy_diagnostics(args.query)
-    ok = bool(answer.sources) and not answer.abstained
-    return Result(text=answer.content if ok else "Insufficient cited evidence.",
-                  sources=answer.sources if ok else [], confidence=1 if ok else 0,
-                  error=None if ok else "insufficient_evidence", cost_usd=answer.cost_usd,
-                  evidence=answer.evidence, retrieved=[h.get("source", "") for h in answer.retrieved])
+async def retrieve_documents(args):
+    from .retrieval import search
+    return await search(args)
 
 
 TOOLS = {
@@ -181,5 +186,5 @@ TOOLS = {
     "calculate_benefit": Tool("Compute a supplied percentage of an INR amount.", Calculation, calculate),
     "search_government_web": Tool("Search official Indian government domains for current notices.", Search, web, True),
     "find_nearby_services": Tool("Find public service facilities near an Indian PIN.", Nearby, nearby, True),
-    "policy": Tool("Answer a policy question from the indexed snapshot.", PolicyQuestion, rag),
+    "policy": Tool("Retrieve policy passages only. Choose top_k, strategy and rerank. Use exact source IDs and pages only when known.", RetrievalQuery, retrieve_documents),
 }

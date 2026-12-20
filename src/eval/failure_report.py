@@ -43,6 +43,9 @@ def render_report(db: Path, run_id: int) -> tuple[str, int]:
              "## Run configuration", ""]
     config = {k: run[k] for k in ("started_at", "completed_at", "model", "golden_path", "corpus_dir", "entry_limit")}
     # Export diagnostic configuration, not connection URLs, credentials or whole settings blobs.
+    config["evaluation_mode"] = settings.get("golden",{}).get("mode","unrecorded")
+    if config["evaluation_mode"] == "agentic":
+        config["agent_limits"] = settings.get("agent",{})
     config.update(retrieval=rag.get("retrieval", {}), generation=rag.get("generation", {}),
                   judge={k: judge[k] for k in ("model", "use_fake", "citation_grounding_enabled") if k in judge})
     lines += [block(json.dumps(config, ensure_ascii=False, indent=2)), ""]
@@ -58,7 +61,7 @@ def render_report(db: Path, run_id: int) -> tuple[str, int]:
             "document", "source_documents", "answerability", "evaluation_type", "selected_document",
             "retrieval_hit", "abstained", "answer_reason", "judge_accuracy", "judge_groundedness",
             "judge_format", "judge_overall", "judge_pass", "citation_validation", "cache_hit",
-            "kb_version", "rag_seconds", "elapsed_seconds", "cost_usd", "discarded_ids")})
+            "agent_diagnostics", "kb_version", "rag_seconds", "elapsed_seconds", "cost_usd", "discarded_ids")})
         lines += [block(json.dumps(diagnostics, ensure_ascii=False, indent=2)), ""]
         for title, value in (
             ("Question", record["question"]), ("Expected answer / behaviour", row.get("expected_behavior")),

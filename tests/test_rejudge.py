@@ -11,8 +11,8 @@ from src.eval.store import SCHEMA
 from src.settings_store import settings_record, save_settings
 
 
-@pytest.mark.parametrize("fail", [False, True])
-def test_replace_judgments_atomically(tmp_path, monkeypatch, fail):
+@pytest.mark.parametrize("fail, blocked", [(False, False), (True, False), (False, True)])
+def test_replace_judgments_atomically(tmp_path, monkeypatch, fail, blocked):
     path = tmp_path / "results.db"
     monkeypatch.setenv("APP_RESULTS_DB", str(path))
     settings = settings_record(path)["settings"]
@@ -32,6 +32,9 @@ def test_replace_judgments_atomically(tmp_path, monkeypatch, fail):
                        citation_validation={"valid": True, "cited_ids": ["c"]}, elapsed_seconds=2,
                        rag_seconds=4, cost_usd=0.01, evidence=[dict(chunk_id="c", text="saved"),
                                                              dict(chunk_id="d", text="other")])
+            if blocked and key == "b":
+                row.update(agent_diagnostics={"status": "blocked", "cost_incomplete": True},
+                           abstained=True, answerability="unanswerable")
             con.execute("INSERT INTO golden_results VALUES(NULL,15,?,'q','answer',0,?)", (key, json.dumps(row)))
     before = read_results(path, 15)
     score = JudgeScore(accuracy=4, groundedness=4, format=4, overall=4, passed=True, reasoning="Updated")
@@ -49,9 +52,13 @@ def test_replace_judgments_atomically(tmp_path, monkeypatch, fail):
     if fail:
         assert before == after and run["summary"]["passed"] == 0
     else:
-        assert run["summary"]["kpis"]["task_success"]["rate"] == 1
+        assert run["summary"]["kpis"]["task_success"]["rate"] == (.5 if blocked else 1)
+        assert run["summary"]["judge_passed"] == 2
+        if blocked:
+            assert run["summary"]["kpis"]["correct_abstention"]["rate"] == 0
+            assert run["summary"]["kpis"]["mean_generation_cost_usd"] is None
         assert run["summary"]["kpis"]["latency_p50_seconds"] == 4
         assert all(row["judge_reasoning"] == "Updated" for row in after)
         assert [row["evidence"] for row in after] == [row["evidence"] for row in before]
         with sqlite3.connect(path) as con:
-            assert con.execute("SELECT sum(pass_fail) FROM golden_results").fetchone()[0] == 2
+            assert con.execute("SELECT sum(pass_fail) FROM golden_results").fetchone()[0] == (1 if blocked else 2)

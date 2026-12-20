@@ -5,11 +5,10 @@ import json
 import time
 import sys
 
-from .agent_loop import Agent
+from .agent_loop import Agent, answer_sources
 import getpass
 from dotenv import load_dotenv
 from .session import Session
-from .dynamic import propose
 from .catalogue import ROOT
 from .workflow import run_graph
 
@@ -25,13 +24,13 @@ def confirm(request):
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("question", nargs="?", help="Omit for a local interactive session")
-    parser.add_argument("--raw", action="store_true", help="Use the Python loop")
+    parser.add_argument("--raw", action="store_true", help="Hide graph events")
     parser.add_argument("--session", help="Resume a named local session")
     parser.add_argument("--no-memory", action="store_true")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     session = None if args.no_memory else Session(getpass.getuser(), args.session)
-    agent = Agent(session=session, provider=propose)
+    agent = Agent(session=session)
     if session:
         print("Session:", session.id)
     while True:
@@ -60,9 +59,8 @@ async def main():
         if args.raw:
             print("Planner:", state.get("planner", "blocked"))
         print(state["answer"])
-        for item in state["results"]:
-            for ref in item.sources:
-                print("  Source:", ref)
+        for ref in answer_sources(state):
+            print("  Source:", ref)
         print(state["status"], round(time.monotonic() - start, 3), "seconds including review")
         if args.question is not None:
             break

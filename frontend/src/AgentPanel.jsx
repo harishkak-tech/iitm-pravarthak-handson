@@ -5,7 +5,7 @@ import './agent.css';
 
 const labels = {
   discover_schemes:'Scheme discovery', calculate_benefit:'Benefit calculator',
-  policy:'Policy retrieval', search_government_web:'Government search', find_nearby_services:'Nearby services'
+  policy:'Retrieve document passages', search_government_web:'Government search', find_nearby_services:'Nearby services'
 };
 const metrics = {task_success:'Task success', grounded:'Grounded', hallucination:'Hallucination',
   retrieval_hit:'Retrieval hits', tool_success:'Tool success', escalation:'Escalation',

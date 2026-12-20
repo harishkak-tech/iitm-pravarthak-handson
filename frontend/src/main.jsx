@@ -82,7 +82,7 @@ function App() {
             <textarea id="question" placeholder={chat.turns.length ? 'What documents do I need?' : 'Who is eligible for PM-KISAN?'}
               disabled={busy} value={question} onChange={e => setQuestion(e.target.value)} required maxLength={10000} />
             <div className="form-footer"><span>Type "clear history" to start over. This tab keeps 10 turns for 30 minutes of inactivity.
-              Recent turns go to OpenAI for follow-ups. Admin diagnostics retain queries for up to 8 hours. Avoid private details.</span>
+              OpenAI plans searches for each turn and uses recent history for follow-ups. Admin diagnostics retain queries for up to 8 hours. Avoid private details.</span>
               <button disabled={busy || !question.trim()}>{busy ? 'Preparing answer...' : 'Send'}</button></div>
           </form>
         </section></>}
@@ -217,6 +217,14 @@ function SettingsEditor({ value, onChange, path = 'settings', schema, definition
     const id = `${path}.${key}`;
     const label = key.replaceAll('_', ' ');
     const update = next => onChange({ ...value, [key]: next });
+    if (id === 'settings.golden.mode') return <div className="field" key={key}>
+      <label htmlFor={id}>Evaluation mode</label>
+      <select id={id} value={current} onChange={e=>update(e.target.value)}>
+        <option value="standard">M2 - Standard RAG</option>
+        <option value="agentic">M3 - LangGraph agent</option>
+      </select>
+      <small>Each M3 question starts a fresh graph and can make multiple paid calls. Approval requests are denied during evaluation.</small>
+    </div>;
     if (id === 'settings.golden.golden_path') return <GoldenSetPicker key={key} id={id} value={current} onChange={update} />;
     let field = schema?.properties?.[key] || {};
     if (field.$ref) field = definitions[field.$ref.split('/').at(-1)];
@@ -269,7 +277,7 @@ function SavedRunDetails({ run }) {
       <strong>{number(kpis[key]?.rate == null ? null : kpis[key].rate * 100, '%', 1)}</strong>
       {kpis[key] && <small>{kpis[key].numerator} / {kpis[key].denominator}</small>}</div>)}
       <div className="kpi"><span>Response latency</span><strong>p50 {number(kpis.latency_p50_seconds, ' s')}</strong><small>p95 {number(kpis.latency_p95_seconds, ' s')}</small></div>
-      <div className="kpi"><span>Mean generation cost</span><strong>{Number.isFinite(kpis.mean_generation_cost_usd) ? `$${kpis.mean_generation_cost_usd.toFixed(6)}` : 'Not recorded'}</strong><small>USD per question</small></div>
+      <div className="kpi"><span>{run.settings?.golden?.mode === 'agentic' ? 'Mean agent cost' : 'Mean generation cost'}</span><strong>{Number.isFinite(kpis.mean_generation_cost_usd) ? `$${kpis.mean_generation_cost_usd.toFixed(6)}` : 'Not recorded'}</strong><small>{kpis.incomplete_cost_rows ? 'Incomplete pricing for ' + kpis.incomplete_cost_rows + ' questions' : 'USD per question'}</small></div>
     </div><p>Latency measure: {kpis.latency_measure || 'Not recorded'}. Missing metrics were not recorded for this run.</p>
     <h3>Settings used · Run {run.id}</h3><p>Saved snapshot from this evaluation.</p>
     <p>Golden set: {run.golden_path} · Corpus: {run.corpus_dir} · Question limit: {run.entry_limit ?? 'All'}</p>
@@ -377,7 +385,7 @@ function RunHistory({ runs, golden }) {
       return <tr key={run.id}>
         <th scope="row">{run.id}{golden && subsetLabel(run) && <small title={subsetLabel(run)}>Subset</small>}</th>
         <td><time dateTime={run.started_at} title={run.started_at}>{run.started_at?.slice(0, 10)}<br />{run.started_at?.slice(11, 19)}</time></td>
-        <td>{run.model}</td>
+        <td>{run.model}{golden && <small>{run.settings?.golden?.mode ?? "Mode unrecorded"}</small>}</td>
         <td>{rate == null ? '—' : `${(rate * 100).toFixed(1)}%`}
           {run.summary?.total != null && <small>{run.summary.total} cases</small>}</td>
         {golden && <>
@@ -411,7 +419,7 @@ function RunBrowser({ runs, golden, token, onError, jobs, rejudge, blocked, dirt
   const filtered = rows.filter(row => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()) && (!golden || status === 'All' || Boolean(row.pass_fail) === (status === 'Passed')));
   return <div className="card"><h3>Run history</h3>
     <RunHistory runs={runs} golden={golden} />
-    <label htmlFor={`run-${golden}`}>Inspect run</label><select id={`run-${golden}`} value={runId} onChange={e => setSelected(e.target.value)}>{runs.map(item => <option key={item.id} value={item.id}>Run {item.id} · {item.model} · {item.started_at}</option>)}</select>
+    <label htmlFor={`run-${golden}`}>Inspect run</label><select id={`run-${golden}`} value={runId} onChange={e => setSelected(e.target.value)}>{runs.map(item => <option key={item.id} value={item.id}>Run {item.id} {golden && (item.settings?.golden?.mode ?? "mode unrecorded")} · {item.model} · {item.started_at}</option>)}</select>
     {golden && run && subsetLabel(run) && <p>Recurring failures{subsetLabel(run)}. Scores cover this subset only.</p>}
     {golden && run && <React.Fragment key={`${runId}-${stamp || 'original'}`}>
       <button type="button" disabled={blocked || dirty} onClick={() => rejudge(run)}>Re-evaluate with Judge</button>

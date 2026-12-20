@@ -66,6 +66,7 @@ class GoldenEvalRow(BaseModel):
     cache_hit: bool = False
     cache_similarity: float | None = None
     answer_reason: str = ""
+    agent_diagnostics: dict[str, Any] = Field(default_factory=dict)
     prompt_tokens_by_section: dict[str, Any] = Field(default_factory=dict)
     metric_scores: dict[str, float] = Field(default_factory=dict)
     raw_answer: str = ""
@@ -320,7 +321,7 @@ async def evaluate_golden_set(
             answer_text = getattr(answer, "content", getattr(answer, "text", str(answer)))
             cost_usd = float(getattr(answer, "cost_usd", 0.0) or 0.0)
             retries = int(getattr(answer, "retries", 0) or 0)
-            abstained = is_abstention(answer_text)
+            abstained = is_abstention(answer_text) or bool(getattr(answer,"abstained",False))
             retrieved = getattr(answer, "retrieved", [])
             expected_sources = entry.source_documents or ([entry.document] if entry.document else [])
             retrieved_sources = {str(hit.get("source", "")) for hit in retrieved}
@@ -329,8 +330,10 @@ async def evaluate_golden_set(
                 batch_judges[position % batch_size]
                 if batch_answer_fn is not None else await judge_one(entry, answer)
             )
-            passed = judge.passed
+            diagnostics = getattr(answer, "agent_diagnostics", {})
+            passed = judge.passed and diagnostics.get("status","completed") == "completed"
             for stage, interval in getattr(answer, "stage_intervals", {}).items():
+                stage = stage.partition(":")[0]
                 if stage in stage_intervals:
                     stage_intervals[stage].append(interval)
             judge_accuracy_total += judge.accuracy
@@ -387,6 +390,7 @@ async def evaluate_golden_set(
                     cache_hit=getattr(answer, "cache_hit", False),
                     cache_similarity=getattr(answer, "cache_similarity", None),
                     answer_reason=getattr(answer, "reason", ""),
+                    agent_diagnostics=getattr(answer, "agent_diagnostics", {}),
                     prompt_tokens_by_section=getattr(answer, "prompt_tokens_by_section", {}),
                     raw_answer=getattr(answer, "raw_answer", answer_text),
                     retrieved=retrieved,

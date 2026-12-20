@@ -14,6 +14,8 @@ from src.agents.agent_loop import Agent
 def fixed_response(*calls):
     """Replay a specified model response without inspecting or routing the question."""
     async def respond(payload):
+        if payload.get("phase") == "assess":
+            return []
         return [{"tool": tool, "args": args, "confidence": 1} for tool, args in calls]
     return respond
 

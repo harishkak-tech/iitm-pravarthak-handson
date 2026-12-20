@@ -1,7 +1,7 @@
-"""Bounded Python execution loop and shared W14 reliability policies."""
+"""LangGraph nodes for a single agent with bounded, evidence-driven retrieval."""
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import uuid4
 from typing import TypedDict
 
@@ -11,12 +11,14 @@ from src import retrieval_trace as audit
 from .hitl import approval
 from .injection_defence import safe, UnsafeEvidence
 from .planner import Step
-from .dynamic import PlanningError, prepare_turn, propose
-from .tools import TOOLS, Result
+from .dynamic import PlanningError, prepare_turn, PlannerMeter, validate
+from . import retrieval
+from .tools import TOOLS, Result, RetrievalQuery
 
 
 class State(TypedDict, total=False):
     context: dict
+    history: list
     planner: str
     question: str
     steps: list[Step]
@@ -24,6 +26,9 @@ class State(TypedDict, total=False):
     approval: dict | None
     allowed: bool
     status: str
+    rounds: int
+    final: dict
+    assessments: list[dict]
     answer: str
 
 
@@ -34,35 +39,88 @@ class Circuit:
     probing: bool = False
 
 
+def answer_sources(state):
+    """Only expose references for content included in the final answer."""
+    if state["status"] != "completed":
+        return []
+    refs = list(state.get("final", {}).get("sources", []))
+    for step, result in zip(state["steps"], state["results"]):
+        if step.tool == "policy" or (step.tool == "discover_schemes" and state.get("final")):
+            continue
+        refs.extend(result.sources)
+    return list(dict.fromkeys(refs))
+
+
 class Agent:
-    def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=propose):
+    def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=None, settings=None):
         self.trace = []
         self.log_context = {"id": str(uuid4())}
         self.attempts = 0
-        self.session, self.provider = session, provider
-        self.tools = tools if tools is not None else TOOLS
+        from src.settings_store import load_settings
+        self.settings = settings or load_settings()
+        self.limits = self.settings.agent
+        self.snapshot = None
+        self.intervals = []
+        self.session, self.provider = session, provider or PlannerMeter()
+        self.tools = dict(TOOLS if tools is None else tools)
+        if self.tools.get("policy") is TOOLS["policy"]:
+            self.tools["policy"] = replace(TOOLS["policy"], run=lambda args: retrieval.search(args,self))
         self.timeout = timeout
         self.clock = clock
         self.circuits = {name: Circuit() for name in self.tools}
 
+    def remaining(self):
+        return max(0., self.deadline - time.monotonic())
+
+    def exhausted(self):
+        cap = self.limits.max_cost_usd
+        costs = [getattr(self.provider,"cost",0)] + [t.get("cost_usd",0) for t in self.trace]
+        return not self.remaining() or (cap is not None and (None in costs or sum(costs) >= cap))
+
+    def bounded(self, steps, previous=()):
+        seen, result = set(), []
+        for i, step in enumerate([*previous,*steps]):
+            if step.tool == "policy":
+                args = RetrievalQuery.model_validate(step.args)
+                args.top_k = min(args.top_k, self.limits.max_top_k)
+                args.query = " ".join(args.query.split())
+                step = step.model_copy(update={"args": args.model_dump(exclude_none=True)})
+                signature = args.model_dump_json().casefold()
+                if signature in seen:
+                    continue
+                seen.add(signature)
+            if i >= len(previous):
+                result.append(step)
+        return result[:self.limits.max_calls-len(previous)]
+
     async def prepare(self, state):
         self.trace.clear()
+        self.intervals.clear()
+        self.deadline = time.monotonic() + self.limits.deadline_seconds
+        self.snapshot = None
+        if isinstance(self.provider, PlannerMeter):
+            self.provider.cost, self.provider.usage = 0., None
         self.log_context = {"id": str(uuid4())}
         try:
-            steps, context, planner, response = await prepare_turn(state["question"], self.session, self.provider, self.tools)
+            steps, context, history, planner, response = await asyncio.wait_for(
+                prepare_turn(state["question"], self.session, self.provider, self.tools, self.limits),
+                self.remaining())
+            steps = self.bounded(steps)
             audit.plan(steps, planner)
             if any(step.tool not in self.tools for step in steps):
                 raise ValueError("A required tool is disabled. Check the agent settings.")
             if response:
                 return {"steps": [], "results": [], "status": "clarify" if planner == "clarify" else "completed",
                         "answer": response, "context": context, "planner": planner}
+        except TimeoutError:
+            return {"steps": [], "results": [], "status": "blocked", "answer": "Planning timed out."}
         except PlanningError as exc:
             return {"steps": [], "results": [], "status": "blocked", "planner": "model",
                     "answer": str(exc)}
         except ValueError as exc:
             message = str(exc) if type(exc) is ValueError else "Invalid tool parameters."
             return {"steps": [], "results": [], "status": "blocked", "answer": message}
-        return {"context": context, "planner": planner, "steps": steps, "results": [], "status": "running"}
+        return {"rounds": 1, "context": context, "history": history, "planner": planner, "steps": steps, "results": [], "status": "running"}
 
     def review(self, state):
         step = state["steps"][len(state["results"])]
@@ -75,11 +133,13 @@ class Agent:
             return failure("circuit_open")
         breaker.probing = bool(breaker.until)
         try:
-            for retry in range(3):
+            for retry in range(self.limits.max_retries+1):
+                if self.exhausted():
+                    return failure("budget_exhausted")
                 self.attempts = retry + 1
                 try:
                     result = await audit.invoke(step.tool, step.args,
-                        lambda: asyncio.wait_for(tool.call(step.args), self.timeout),
+                        lambda: asyncio.wait_for(tool.call(step.args), min(self.timeout, self.remaining())),
                         attempt=self.attempts, fallback=self.log_context)
                     breaker.failures = breaker.until = 0
                     return result
@@ -96,7 +156,7 @@ class Agent:
                     pass
                 except Exception:
                     return failure("execution_failed")
-                if not tool.idempotent or retry == 2:
+                if not tool.idempotent or retry == self.limits.max_retries:
                     break
                 await asyncio.sleep(0.1 * 2**retry)
             breaker.failures += 1
@@ -112,47 +172,109 @@ class Agent:
         self.attempts = 0
         started = time.perf_counter()
         result = await self.call(step) if state["allowed"] else failure("denied")
-        self.trace.append(dict(tool=step.tool, elapsed=round(time.perf_counter()-started, 4),
+        ended = time.perf_counter()
+        if step.tool == "policy" and self.attempts:
+            self.intervals.append(("retrieval", started, ended))
+        self.trace.append(dict(tool=step.tool, elapsed=round(ended-started, 4),
                                attempts=self.attempts, outcome=result.error or "ok",
                                cost_usd=result.cost_usd, sources=len(result.sources),
                                confidence=step.confidence))
+        if step.tool == "policy":
+            self.trace[-1].update(
+                retrieved_ids=[audit.clean(h["chunk_id"]) for h in result.hits],
+                selected_ids=[audit.clean(h["chunk_id"]) for h in result.evidence],
+            )
         audit.event("Tool result", **self.trace[-1])
         status = "running"
-        if (result.error == "insufficient_evidence" and len(state["steps"]) > 1
-                and all(s.tool == "policy" for s in state["steps"])):
-            if len(results) + 1 == len(state["steps"]):
-                status = "completed" if any(not r.error for r in results) else "escalated"
-        elif result.error:
+        catalogue_miss = (step.tool == "discover_schemes" and result.error == "no_match"
+                          and "policy" in self.tools)
+        if result.error and not catalogue_miss:
             status = "escalated"
         elif len(results) + 1 == len(state["steps"]):
             status = "completed"
         return {"results": results + [result], "status": status}
 
+    async def assess(self, state):
+        """Week 16 observation loop with Week 17 bounded reflection."""
+        steps = state["steps"]
+        remaining = self.limits.max_calls - len(steps)
+        def decision(action, **fields):
+            item = dict(round=state["rounds"], decision=action, **fields)
+            audit.event("Assessment", **item)
+            return {"status":"completed", "assessments":[*state.get("assessments", []), item]}
+
+        if not remaining or state["rounds"] >= self.limits.max_rounds or self.exhausted():
+            return decision("stop at limit")
+        evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
+        payload = dict(phase="assess", question=state["question"], enabled_tools=["policy"],
+                       summary=state["context"], history=state["history"], remaining_calls=min(5,remaining),
+                       max_top_k=self.limits.max_top_k,
+                       searches=[dict(args=s.args, retrieved=len(r.hits),
+                                      passage_ids=[h["chunk_id"] for h in r.evidence])
+                                 for s,r in zip(steps,state["results"]) if s.tool=="policy"],
+                       catalogue=[r.text[:2500] for s,r in zip(steps,state["results"])
+                                  if s.tool=="discover_schemes"],
+                       evidence=[{"id":h["chunk_id"], "source":h["source"],
+                                  "page":(h.get("metadata") or {}).get("page"),
+                                  "text":h["text"]} for h in evidence])
+        try:
+            raw = await asyncio.wait_for(self.provider(payload), self.remaining())
+            extra = validate(raw,state["question"],state["context"]) if raw != [] else []
+            if any(s.tool != "policy" for s in extra):
+                raise ValueError("Only corpus retrieval is allowed during reflection.")
+            extra = self.bounded(extra, steps)
+        except Exception as exc:
+            audit.event("Assessment failed", error=type(exc).__name__)
+            return {"status":"blocked", "answer":"Evidence assessment failed. Please retry."}
+        if not extra:
+            return decision("duplicate stopped" if raw else "finalize", passages=len(evidence))
+        audit.plan(extra,"reflection")
+        return {**decision("retrieve", passages=len(evidence)), "steps":steps+extra,
+                "rounds":state["rounds"]+1, "status":"running"}
+
+    async def synthesize(self, state):
+        evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
+        queries = [s.args["query"] for s in state["steps"] if s.tool=="policy"]
+        if not evidence:
+            return {"answer":"I don't know.", "final":{"reason":"evidence_insufficient","sources":[]}}
+        if self.exhausted():
+            return {"status":"escalated", "answer":"Execution budget exhausted before synthesis."}
+        try:
+            started = time.perf_counter()
+            final = await asyncio.wait_for(retrieval.synthesize(
+                state["question"],queries,evidence,self.settings),self.remaining())
+        except Exception as exc:
+            audit.event("Synthesis failed", error=type(exc).__name__)
+            return {"status":"escalated","answer":"Answer generation failed. Please retry."}
+        self.intervals.append(("generation",started,time.perf_counter()))
+        final["evidence"] = evidence
+        self.trace.append(dict(tool="synthesis",cost_usd=final["cost"],elapsed=final["elapsed"],
+                               outcome=final["reason"]))
+        audit.event("Synthesis", outcome=final["reason"],cost_usd=final["cost"],
+                    evidence=[audit.clean(h["chunk_id"]) for h in evidence],
+                    citations=[audit.clean(ref) for ref in final["sources"]])
+        return {"answer":final["content"],"final":final}
+
     @staticmethod
     def finish(state):
-        if not state["steps"]:
+        if not state["steps"] or (state.get("answer") and state["status"]!="completed"):
             return {"answer": state["answer"]}
         parts = []
+        if state.get("final"):
+            parts.append(state["answer"])
         for step, result in zip(state["steps"], state["results"]):
+            if step.tool=="policy" or (step.tool=="discover_schemes" and state.get("final")):
+                continue
             if not safe(result.text):
-                return {"status": "blocked", "answer": "Unsafe output withheld."}
-            label = step.args["query"] if step.tool == "policy" and len(state["steps"]) > 1 else step.tool
-            parts.append(f"{label}: {result.text}")
-        if state["status"] == "escalated":
+                return {"status":"blocked","answer":"Unsafe output withheld."}
+            parts.append(f"{step.tool}: {result.text}")
+        if state["status"]=="escalated":
             parts.append("Stopped. Review the unresolved step with a specialist.")
-        return {"answer": "\n\n".join(parts)}
+        return {"answer":"\n\n".join(parts)}
 
     async def run(self, question, approve=lambda request: False):
-        state = State(question=question)
-        state.update(await self.prepare(state))
-        for _ in state["steps"]:
-            request = self.review(state)["approval"]
-            state["allowed"] = request is None or approve(request) is True
-            state.update(await self.execute(state))
-            if state["status"] != "running":
-                break
-        state.update(self.finish(state))
-        return self.record(state)
+        from .workflow import run_graph
+        return await run_graph(question, self, approve)
 
     def record(self, state):
         if self.session and state["status"] in ("completed", "clarify"):

@@ -101,7 +101,7 @@ def test_model_controls_routing_even_for_legacy_client(client, monkeypatch):
 
     async def choose(self, payload):
         seen.append(payload)
-        return [{"tool": "policy", "args": {"query": "Explain subsidy limits"},
+        return [{"tool": "policy", "args": {"query": "Explain subsidy limits", "strategy": "hybrid", "top_k": 8, "rerank": True},
                  "confidence": 0.4}]
 
     monkeypatch.setattr(web_agent.PlannerMeter, "__call__", choose)
@@ -199,13 +199,20 @@ def test_ordered_trace_and_logs(client, caplog):
 def test_public_multi_search_trace(client, monkeypatch):
     from src.pipeline.pipeline import RagAnswer
     schemes = ["PMKVY", "PMAY-U", "NULM", "PM Vishwakarma"]
-    client.responses.append(fixed_response(*[("policy",{"query":"Explain "+s}) for s in schemes]))
+    client.responses.append(fixed_response(*[("policy",{"query":"Explain "+s, "strategy": "hybrid", "top_k": 8, "rerank": True}) for s in schemes]))
 
-    async def answer(query):
-        if "NULM" in query:
-            return RagAnswer(question=query,content="No evidence",abstained=True,reason="no_evidence")
-        return RagAnswer(question=query,content="Details for "+query,sources=["sample.pdf"])
-    monkeypatch.setattr(tools, "policy_diagnostics", answer)
+    from src.agents import retrieval
+    client.responses.append(fixed_response())
+    async def search(args,agent):
+        if "NULM" in args.query:
+            return tools.Result(text="0 passages")
+        return tools.Result(text="1 passage",evidence=[dict(source="s",chunk_id=args.query,text=args.query)])
+    async def synthesize(question,queries,evidence,settings):
+        assert len(evidence)==3 and len(queries)==4
+        return dict(content="PM Vishwakarma supported, NULM missing.",sources=["s"],
+                    reason="partial",validation={},cost=0,elapsed=0)
+    monkeypatch.setattr(retrieval,"search",search)
+    monkeypatch.setattr(retrieval,"synthesize",synthesize)
     response=client.post("/api/chat",json={"question":"More details about these schemes?",
         "history":[{"question":"Which schemes?", "answer":", ".join(schemes)}]}).raise_for_status().json()
     assert response["reason"] == "partial" and "PM Vishwakarma" in response["content"]

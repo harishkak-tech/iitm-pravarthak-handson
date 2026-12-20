@@ -65,7 +65,7 @@ def test_timeout_breaker_and_recovery(monkeypatch):
         if not clock[0]:
             await asyncio.sleep(1)
         return tools.Result(text="ok")
-    agent = Agent({"policy": tools.Tool("test", tools.Search, flaky)}, .01, lambda: clock[0], provider=fixed_response(("policy", {"query": "Explain a policy"})))
+    agent = Agent({"policy": tools.Tool("test", tools.RetrievalQuery, flaky)}, .01, lambda: clock[0], provider=fixed_response(("policy", {"query": "Explain a policy", "strategy": "hybrid", "top_k": 8, "rerank": True})))
     for _ in range(3):
         assert asyncio.run(agent.run("Explain a policy"))["results"][0].error == "unavailable"
     assert len(attempts) == 9

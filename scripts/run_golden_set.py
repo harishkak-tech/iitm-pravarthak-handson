@@ -59,6 +59,8 @@ async def _run(
 ) -> int:
     started_at = datetime.now(timezone.utc).isoformat()
     settings = (settings or load_settings()).model_copy(deep=True)
+    if settings.golden.mode == "agentic" and settings.use_fake:
+        raise ValueError("M3 golden runs require live model settings. Use scripts/eval_m3.py for offline probes.")
     metrics_mode = metrics_mode if metrics_mode is not None else settings.evaluation.metrics_mode
     settings.evaluation.metrics_mode = metrics_mode
     settings.rag.corpus.directory = corpus_dir.resolve()
@@ -73,9 +75,22 @@ async def _run(
     judge_settings = judge_config(settings)
 
     async def answer_fn(question: str):
+        if settings.golden.mode == "agentic":
+            from src.agents.answer import agent_answer
+            from src import retrieval_trace as audit
+            with audit.capture("Golden M3", question, "golden") as trace:
+                answer = await agent_answer(question, settings=settings)
+                trace["status"] = answer.reason
+                return answer
         return await ask_rag(question, rag_settings=settings.rag)
 
     async def batch_answer_fn(questions: list[str]):
+        if settings.golden.mode == "agentic":
+            limit_tasks = asyncio.Semaphore(settings.golden.concurrency)
+            async def one(text):
+                async with limit_tasks:
+                    return await answer_fn(text)
+            return await asyncio.gather(*(one(q) for q in questions))
         return await ask_rag(questions, rag_settings=settings.rag, concurrency=settings.golden.concurrency)
 
     rows, summary = await evaluate_golden_set(
@@ -127,7 +142,8 @@ async def _run(
     print(f"Judge avg overall:   {summary.judge_overall_avg:.2f}")
     print(f"Judge pass rate:     {summary.judge_pass_rate:.2%}")
     print(f"Judge trace:         {summary.judge_log_path}")
-    print(f"Total cost:         ${summary.total_cost_usd:.6f}")
+    label = "Known cost only" if any(r.agent_diagnostics.get("cost_incomplete") for r in rows) else "Total cost"
+    print(f"{label}:         ${summary.total_cost_usd:.6f}")
     print(f"Wrote rows to:      {rows_out}")
     print(f"Wrote summary to:   {summary_out}")
     print(f"Saved database run: {run_id} in {db_path}")
@@ -152,12 +168,15 @@ def main() -> None:
     parser.add_argument("--corpus-dir", type=Path, default=None)
     parser.add_argument("--rows-out", type=Path, default=DEFAULT_ROWS_OUT)
     parser.add_argument("--summary-out", type=Path, default=DEFAULT_SUMMARY_OUT)
+    parser.add_argument("--mode", choices=["standard","agentic"], help="Override the saved golden evaluation mode")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--db-path", type=Path, default=None)
     parser.add_argument("--metrics", choices=["off", "offline-proxy", "live"], default=None)
     parser.add_argument("--thresholds", type=Path, help="JSON metric -> {min/max: threshold}; fails after saving evidence")
     args = parser.parse_args()
     settings = load_settings()
+    if args.mode:
+        settings.golden.mode = args.mode
 
     asyncio.run(
         _run(

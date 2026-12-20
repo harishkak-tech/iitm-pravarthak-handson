@@ -28,7 +28,7 @@ function Stage({event}) {
     <h4>{stage} <small>+{ms} ms</small></h4>
     {steps && <ol>{steps.map((s,i)=><li key={i}>
       <strong>{s.tool}</strong> ({Math.round(s.confidence*100)}% confidence)
-      <div>{s.arguments.query || JSON.stringify(s.arguments)}</div>
+      <div>{JSON.stringify(s.arguments)}</div>
     </li>)}</ol>}
     {Object.entries(info).map(([key,value])=><div key={key}>
       <small>{key.replaceAll('_',' ')} </small>
@@ -76,7 +76,7 @@ export default function TracePanel({token,onExpired}) {
       <ol>{events.map((event,i)=><Stage event={event} key={i}/>)}</ol>
       <details><summary>JSON log</summary><pre>{JSON.stringify(events,null,2)}</pre></details>
     </> : <>
-      <p>Latest 100 traces from public requests and this admin session within eight hours.</p>
+      <p>Latest 100 traces from public requests, M3 golden runs and this admin session within eight hours.</p>
       <input aria-label="Filter traces" placeholder="Search by question, trace ID, channel or status"
         value={filter} onChange={e=>setFilter(e.target.value)}/>
       {!busy && !matches.length && <p>No matching traces. Ask a question, then refresh.</p>}

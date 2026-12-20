@@ -8,6 +8,18 @@ function toggle(enabled, count, unit) {
 
 export function retrievalSummary(run) {
   const r = run.settings?.rag?.retrieval ?? {};
+  if (run.settings?.golden?.mode === 'agentic') {
+    const agent = run.settings.agent ?? {};
+    return {
+      strategy: 'Per search',
+      topK: agent.max_top_k == null ? 'Per search' : 'Up to ' + agent.max_top_k,
+      rrfK: r.rrf_k ?? missing,
+      rerank: 'Per search',
+      rewrite: 'Agent',
+      hypothetical: 'Off',
+      budget: agent.evidence_chars == null ? missing : agent.evidence_chars.toLocaleString('en-US') + ' chars',
+    };
+  }
   const limits = [];
   if (r.max_context_chars != null) limits.push(`${r.max_context_chars.toLocaleString('en-US')} chars`);
   if (r.max_context_tokens != null) limits.push(`${r.max_context_tokens.toLocaleString('en-US')} tokens`);

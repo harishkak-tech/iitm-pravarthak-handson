@@ -6,43 +6,40 @@ from time import perf_counter
 from src.eval.golden import load_golden_set
 from src.eval.judge import judge_answer, judge_config, judge_context
 from src.settings_store import load_settings
-from .agent_loop import Agent
+from .answer import agent_answer
 from .catalogue import ROOT
-from .dynamic import PlannerMeter
 from .metrics import summarize
 from .tools import TOOLS
-from .workflow import run_graph
 
 DEFAULT = ROOT / "docs/goldenset/golden_set_official_policy_400_v2.jsonl"
 
 
-async def measure(entry, arm, judge, enabled):
-    meter = PlannerMeter() if arm == "M3" else None
-    agent = Agent(provider=meter, tools={k:v for k,v in TOOLS.items() if k in enabled})
+async def measure(entry, arm, judge, enabled, settings):
+    from src.pipeline.pipeline import ask_rag
+    from .injection_defence import guard_evidence
+
     start = perf_counter()
     if arm == "M2":
-        result = await TOOLS["policy"].call({"query": entry.question})
-        outputs, answer = [result], result.text
-        status = result.error or "completed"
+        result = await ask_rag(entry.question, rag_settings=settings.rag, evidence_guard=guard_evidence)
     else:
-        state = await run_graph(entry.question, agent)
-        outputs, answer, status = state["results"], state["answer"], state["status"]
-    elapsed = perf_counter() - start
-    calls = [r for r in outputs if r.error != "denied"]
-    costs = [r.cost_usd for r in calls] + ([meter.cost] if meter else [])
+        result = await agent_answer(entry.question, settings=settings, enabled=enabled)
+    diagnostics = result.agent_diagnostics
+    trace = diagnostics.get("execution", [])
+    calls = [t for t in trace if t.get("attempts")]
+    status = diagnostics.get("status","completed")
     expected = set(entry.source_documents or ([entry.document] if entry.document else []))
-    retrieved = {source for r in calls for source in r.retrieved}
-    evidence = [hit for r in calls for hit in r.evidence]
-    refs = [ref for r in calls for ref in r.sources]
-    row = dict(id=entry.id, arm=arm, answer=answer, status=status, sources=refs,
-               elapsed=elapsed, calls=len(calls), ok=sum(not r.error for r in calls),
-               cost=None if None in costs else sum(costs),
+    retrieved = {hit["source"] for hit in result.retrieved}
+    evidence, answer = result.evidence, result.content
+    row = dict(id=entry.id, arm=arm, answer=answer, status=status, sources=result.sources,
+               reason=result.reason, elapsed=perf_counter()-start, calls=len(calls),
+               ok=sum(t["outcome"]=="ok" for t in calls),
+               cost=None if diagnostics.get("cost_incomplete") else result.cost_usd,
                escalated=status=="escalated" if arm=="M3" else None,
                hit=expected <= retrieved if expected and entry.answerability=="answerable" else None,
-               trace=agent.trace, planner_usage=meter.usage if meter else None)
-    if not outputs or any(r.error and r.error != "insufficient_evidence" for r in outputs):
+               trace=trace, planner_usage=diagnostics.get("planner"), diagnostics=diagnostics)
+    if status != "completed":
         return dict(row, passed=False)
-    context = judge_context(evidence, {}, False)
+    context = judge_context(evidence, result.citation_validation, judge["citation_grounding_enabled"])
     try:
         rating = await asyncio.wait_for(judge_answer(
             question=entry.question, expected_behavior=entry.expected_behavior,
@@ -51,13 +48,14 @@ async def measure(entry, arm, judge, enabled):
     except Exception as exc:
         return dict(row, judge_error=type(exc).__name__)
     row.update(passed=rating.passed, judge=rating.model_dump())
-    if not any(r.error for r in outputs) and evidence:
+    if not result.abstained and evidence:
         row.update(grounded=rating.groundedness >= 3, hallucinated=rating.groundedness < 3)
     return row
 
 
 async def compare(path=DEFAULT, limit=5, enabled=None, progress=None):
-    settings = load_settings()
+    settings = load_settings().model_copy(deep=True)
+    settings.rag.semantic_cache.enabled = False
     config = judge_config(settings)
     config.pop("tool")
     if settings.use_fake or config["use_fake"]:
@@ -72,7 +70,7 @@ async def compare(path=DEFAULT, limit=5, enabled=None, progress=None):
         for arm in (["M2","M3"] if index%2==0 else ["M3","M2"]):
             start = perf_counter()
             try:
-                row = await measure(entry, arm, config, TOOLS if enabled is None else enabled)
+                row = await measure(entry, arm, config, TOOLS if enabled is None else enabled, settings)
             except Exception as exc:
                 row = dict(id=entry.id, arm=arm, error=type(exc).__name__, elapsed=perf_counter()-start,
                            calls=0, ok=0, passed=False, cost=None)

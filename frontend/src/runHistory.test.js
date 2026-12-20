@@ -22,3 +22,14 @@ test('missing settings differ from disabled settings and rewriting takes precede
   assert.equal(summary({ context_budget_enabled: true, max_context_chars: 5000, max_context_tokens: 800 }).budget,
     '5,000 chars / 800 tokens');
 });
+
+test('agentic history shows per-search choices and limits even with fixed M2 defaults', () => {
+  const result = retrievalSummary({ settings: {
+    golden: { mode: 'agentic' }, agent: { max_top_k: 14, evidence_chars: 26000 },
+    rag: { retrieval: { strategy: 'semantic', top_k: 5, rerank_enabled: false } },
+  } });
+  assert.equal(result.strategy, 'Per search');
+  assert.equal(result.topK, 'Up to 14');
+  assert.equal(result.rerank, 'Per search');
+  assert.equal(result.budget, '26,000 chars');
+});

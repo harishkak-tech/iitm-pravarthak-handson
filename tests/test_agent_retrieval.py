@@ -1,0 +1,307 @@
+"""Exercise the actual LangGraph, tool and scoring boundaries without network access."""
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import run_golden_set
+from src.agents import retrieval, session
+from src.agents.agent_loop import Agent
+from src.agents.dynamic import PlannerMeter
+from src.agents.workflow import run_graph
+from src.eval.results_reader import read_history, read_results
+from src.pipeline import pipeline as p
+from src.pipeline.settings import Settings
+
+
+def step(query, strategy="lexical", top_k=4, rerank=False, **filters):
+    return dict(tool="policy",confidence=1.,args=dict(query=query,strategy=strategy,
+                top_k=top_k,rerank=rerank,**filters))
+
+
+@pytest.fixture
+def corpus(monkeypatch,tmp_path):
+    cfg = Settings(use_fake=True)
+    cfg.rag.retrieval.strategy = "semantic"
+    cfg.rag.retrieval.use_qdrant = True
+    cfg.evaluation.judge_use_fake = True
+    cfg.golden.mode = "agentic"
+    settings_seen = []
+    chunks = [p.Chunk("jobs.txt#page-1-chunk-0","jobs.txt","Youth receive training.",None,{"page":1}),
+              p.Chunk("jobs.txt#page-2-chunk-0","jobs.txt","Bring proof of residence.",None,{"page":2})]
+
+    def published(rag):
+        settings_seen.append(rag.retrieval.strategy)
+        return ([] if rag.retrieval.strategy == "semantic" else chunks), "kb1"
+
+    monkeypatch.setattr(p,"load_published_qdrant_index",published)
+    monkeypatch.setattr(p,"ask_rag",lambda *a,**kw:pytest.fail("M3 used M2 pipeline"))
+    monkeypatch.setattr(session,"DB",tmp_path/"sessions.db")
+    return cfg,settings_seen
+
+
+def test_graph_changes_strategy_after_observing_passages(corpus,monkeypatch):
+    cfg,loads = corpus
+    questions,scored,syntheses = [],[],[]
+    cfg.agent.max_top_k = 6
+
+    def dense(query,index,**opts):
+        assert opts["strategy"]=="semantic" and opts["k"]==6
+        assert opts["metadata_filters"]["kb_version"]=="kb1"
+        return [dict(text="Youth receive training.",source="jobs.txt",chunk_id="jobs.txt#page-1-chunk-0")]
+
+    def rerank(q,hits,**opts):
+        scored.append((q,opts["top_k"]))
+        return hits
+
+    async def planner(payload):
+        questions.append(payload)
+        if len(questions)==1:
+            return [step("What are the benefits?", "semantic", 12)]
+        assert payload["phase"]=="assess"
+        if len(questions)==2:
+            assert payload["evidence"][0]["text"]=="Youth receive training."
+            return [step("proof",page=2,source="jobs.txt",rerank=True)]
+        assert len(payload["evidence"])==2
+        return []
+
+    original = retrieval.synthesize
+    async def generate(*args):
+        syntheses.append(args[1])
+        return await original(*args)
+
+    monkeypatch.setattr(p,"retrieve",dense)
+    monkeypatch.setattr(p,"rerank_with_cross_encoder",rerank)
+    monkeypatch.setattr(retrieval,"synthesize",generate)
+    state = asyncio.run(run_graph("Benefits and documents?",Agent(settings=cfg,provider=planner)))
+    assert state["status"]=="completed" and len(state["results"])==2
+    assert [a["decision"] for a in state["assessments"]]==["retrieve","finalize"]
+    assert len(state["final"]["sources"])==2
+    assert "proof of residence" in state["answer"]
+    assert loads==["semantic","hybrid"] and cfg.rag.retrieval.strategy=="semantic"
+    assert scored==[("proof",4)] and syntheses==[["What are the benefits?","proof"]]
+
+
+@pytest.mark.parametrize("mode",["duplicate","round_limit","call_limit","external","disabled"])
+def test_replanning_limits_and_no_evidence(corpus,mode):
+    cfg,_ = corpus
+    if mode=="round_limit":
+        cfg.agent.max_rounds=1
+    if mode=="call_limit":
+        cfg.agent.max_calls=1
+    async def planner(payload):
+        if payload.get("phase")=="assess":
+            if mode=="external":
+                return [dict(tool="search_government_web",args={"query":"latest info"},confidence=1)]
+            return [step("UNKNOWNTERM")]
+        return [step("unknownterm")]
+    agent = Agent(settings=cfg,provider=planner,tools={} if mode=="disabled" else None)
+    state = asyncio.run(run_graph("latest info",agent))
+    if mode=="disabled":
+        assert not state["results"] and state["status"]=="blocked"
+        return
+    assert len(state["results"])==1
+    if mode=="external":
+        assert state["status"]=="blocked"
+    else:
+        assert state["final"]["reason"]=="evidence_insufficient"
+        assert state["answer"]=="I don't know."
+
+
+def test_lexical_filters_and_citation_rejection(corpus,monkeypatch):
+    cfg,_ = corpus
+    cfg.rag.retrieval.metadata_filters={"page":{"gte":2}}
+    async def planner(payload):
+        if payload.get("phase"):
+            return []
+        return [step("Youth",page=1),step("proof",page=2)]
+    async def generate(**kwargs):
+        assert "Youth receive training" not in kwargs["messages"][1]["content"]
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+            content="Claim [invented-id]"))],usage=None)
+    cfg.use_fake=False
+    monkeypatch.setattr(p,"_client",SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=generate))),raising=False)
+    result=asyncio.run(run_graph("Explain the policy",Agent(settings=cfg,provider=planner)))
+    assert not result["results"][0].evidence
+    assert result["final"]["reason"]=="citation_rejected"
+    assert not result["final"]["sources"] and "Claim" not in result["answer"]
+
+
+def test_real_golden_runner_isolates_turns_and_saves_plans(corpus,tmp_path,monkeypatch):
+    cfg,_=corpus
+    cfg.use_fake = False
+
+    async def generate(**kwargs):
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+            content="Youth receive training. [jobs.txt#page-1-chunk-0]"))], usage=None)
+
+    monkeypatch.setattr(p, "_client", SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=generate))), raising=False)
+    inputs=[]
+    async def scripted(self,payload):
+        if payload.get("phase")=="assess":
+            return []
+        inputs.append(payload)
+        return [step("training")]
+    monkeypatch.setattr(PlannerMeter,"__call__",scripted)
+    monkeypatch.setattr(run_golden_set,"load_corpus_documents",lambda path:{"jobs.txt":"Youth receive training."})
+    path=tmp_path/"golden.jsonl"
+    path.write_text("\n".join(json.dumps(dict(id=str(i),document="jobs.txt",
+        question=f"Training question {i}?",expected_behavior="Youth receive training.",
+        answerability="answerable",evaluation_type="direct factual retrieval")) for i in range(2)))
+    db=tmp_path/"results.db"
+    asyncio.run(run_golden_set._run(golden_path=path,corpus_dir=tmp_path,limit=2,settings=cfg,
+        rows_out=tmp_path/"rows.jsonl",summary_out=tmp_path/"summary.json",db_path=db))
+    assert len(inputs)==2 and all(not payload["history"] for payload in inputs)
+    run=read_history(db)["golden_runs"][0]
+    assert run["settings"]["golden"]["mode"]=="agentic"
+    rows=read_results(db,run["id"])
+    assert len(rows)==2
+    for row in rows:
+        assert row["retrieval_hit"] and row["citation_validation"]["valid"]
+        assert row["agent_diagnostics"]["steps"][0]["args"]["strategy"]=="lexical"
+        assert row["agent_diagnostics"]["assessments"][0]["decision"]=="finalize"
+    assert run["summary"]["total_retrieval_seconds"]>0
+
+
+def test_paired_comparison_uses_separate_paths(corpus, tmp_path, monkeypatch):
+    from src.agents import evaluation
+    cfg, _ = corpus
+    cfg.use_fake = False
+    cfg.evaluation.judge_use_fake = False
+    path = tmp_path / "questions.jsonl"
+    path.write_text(json.dumps(dict(
+        id="1", document="jobs.txt", question="What do youth receive?",
+        expected_behavior="Youth receive training.", answerability="answerable",
+        evaluation_type="direct factual retrieval")))
+    calls = []
+
+    async def baseline(question, **options):
+        assert not options["rag_settings"].semantic_cache.enabled
+        calls.append("M2")
+        return p.RagAnswer(question=question, content="Youth receive training.", cost_usd=.02)
+
+    async def plan(self, payload):
+        self.cost += .01
+        calls.append(payload.get("phase", "plan"))
+        return [] if payload.get("phase") else [step("training")]
+
+    async def generate(**kwargs):
+        calls.append("generate")
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+            content="Training. [jobs.txt#page-1-chunk-0]"))],
+            usage=SimpleNamespace(prompt_tokens=33, completion_tokens=12))
+
+    async def judge(**kwargs):
+        return SimpleNamespace(passed=True, groundedness=4, model_dump=lambda: {"passed": True})
+
+    monkeypatch.setattr(evaluation, "load_settings", lambda: cfg)
+    monkeypatch.setattr(evaluation, "judge_answer", judge)
+    monkeypatch.setattr(p, "ask_rag", baseline)
+    monkeypatch.setattr(PlannerMeter, "__call__", plan)
+    monkeypatch.setattr(p, "_client", SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=generate))), raising=False)
+    report = asyncio.run(evaluation.compare(path, limit=1))
+    assert calls == ["M2", "plan", "assess", "generate"]
+    assert report["summary"]["M2"]["calls"] == 0
+    assert report["summary"]["M3"]["calls"] == 1
+    assert report["summary"]["M3"]["retrieval_hit"] == 1
+    assert report["summary"]["M3"]["cost_usd_per_query"] > .02
+    assert all(row["passed"] for row in report["rows"])
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_replanned_search_requires_its_own_approval(corpus, approved):
+    cfg, _ = corpus
+    requests = []
+
+    async def planner(payload):
+        if not payload.get("phase"):
+            return [step("training")]
+        if len(payload["searches"]) == 1:
+            return [{**step("proof", page=2), "confidence": .3}]
+        return []
+
+    def review(request):
+        requests.append(request)
+        return approved
+
+    agent = Agent(settings=cfg, provider=planner)
+    result = asyncio.run(run_graph("Benefits and documents?", agent, review))
+    assert len(requests) == 1 and requests[0]["arguments"]["query"] == "proof"
+    assert agent.trace[1]["attempts"] == int(approved)
+    assert result["status"] == ("completed" if approved else "escalated")
+    assert ("proof of residence" in result["answer"]) == approved
+
+
+def test_missing_retrieval_controls_blocked(corpus):
+    cfg, _ = corpus
+    async def planner(payload):
+        return [{"tool": "policy", "args": {"query": "training"}, "confidence": 1}]
+    result = asyncio.run(Agent(settings=cfg, provider=planner).run("Training?"))
+    assert result["status"] == "blocked" and not result["results"]
+
+
+def test_agentic_evaluation_rejects_offline_generation_before_planning(corpus, tmp_path):
+    cfg, _ = corpus
+    with pytest.raises(ValueError, match="live model"):
+        asyncio.run(run_golden_set._run(golden_path=tmp_path/"missing", corpus_dir=tmp_path,
+            limit=1, settings=cfg, rows_out=tmp_path/"rows", summary_out=tmp_path/"summary"))
+
+
+def test_empty_result_can_trigger_hybrid_retry(corpus, monkeypatch):
+    cfg, _ = corpus
+    calls = []
+
+    async def planner(payload):
+        if not payload.get("phase"):
+            return [step("absentterm")]
+        if len(payload["searches"]) == 1:
+            assert not payload["evidence"]
+            return [step("training", strategy="hybrid", top_k=3)]
+        return []
+
+    def dense(query, **options):
+        calls.append(query)
+        assert options["metadata_filters"]["kb_version"] == "kb1"
+        return [dict(chunk_id="jobs.txt#page-1-chunk-0", source="jobs.txt",
+                     text="Youth receive training.", score=.95)]
+
+    monkeypatch.setattr(p, "retrieve_from_qdrant", dense)
+    state = asyncio.run(Agent(settings=cfg, provider=planner).run("Benefits?"))
+    assert calls == ["training"]
+    assert state["rounds"] == 2 and "Youth receive training." in state["answer"]
+
+
+def test_snapshot_change_during_replanning_stops_turn(corpus, monkeypatch):
+    cfg, _ = corpus
+    original = p.load_published_qdrant_index
+
+    def changed(config):
+        chunks, version = original(config)
+        return chunks, "kb2" if chunks else version
+
+    async def planner(payload):
+        return [step("proof")] if payload.get("phase") else [step("youth", "semantic")]
+
+    monkeypatch.setattr(p, "load_published_qdrant_index", changed)
+    monkeypatch.setattr(p, "retrieve", lambda *a, **kw: [])
+    state = asyncio.run(Agent(settings=cfg, provider=planner).run("Benefits?"))
+    assert state["status"] == "escalated" and "final" not in state
+
+
+@pytest.mark.parametrize("cost", [.02, None])
+def test_planner_budget_gates_first_tool(corpus, monkeypatch, cost):
+    cfg, loads = corpus
+    cfg.agent.max_cost_usd = .01
+
+    async def plan(self, payload):
+        self.cost = cost
+        return [step("training")]
+
+    monkeypatch.setattr(PlannerMeter, "__call__", plan)
+    state = asyncio.run(Agent(settings=cfg).run("Benefits?"))
+    assert not loads and state["results"][0].error == "budget_exhausted"
+    assert state["status"] == "escalated"

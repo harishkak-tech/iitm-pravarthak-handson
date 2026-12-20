@@ -237,9 +237,21 @@ class EvaluationSettings(BaseModel):
     judge_use_fake: bool | None = None
 
 
+class AgentSettings(BaseModel):
+    """Hard bounds for a single LangGraph turn."""
+    max_calls: int = Field(10, ge=1, le=20)
+    max_rounds: int = Field(5, ge=1, le=10)
+    max_top_k: int = Field(20, ge=3, le=40)
+    max_retries: int = Field(2, ge=0, le=3)
+    deadline_seconds: int = Field(120, ge=5, le=300)
+    max_cost_usd: float | None = Field(None, gt=0)
+    evidence_chars: int = Field(32000, ge=2000, le=80000)
+
+
 class GoldenSettings(BaseModel):
     """Defaults for evaluations launched from the UI or command line."""
 
+    mode: Literal["standard", "agentic"] = "standard"
     golden_path: Path = Path("docs/goldenset/golden_set.jsonl")
     judge_system_prompt: str = Field(RUBRIC, pattern=r"\S")
     judge_citation_rubric: str = Field(CITATION_RUBRIC, pattern=r"\S")
@@ -260,6 +272,7 @@ class Settings(BaseModel):
     use_fake:      bool  = False
     rag:           RagSettings = Field(default_factory=RagSettings)
     evaluation: EvaluationSettings = Field(default_factory=EvaluationSettings)
+    agent: AgentSettings = Field(default_factory=AgentSettings)
     golden: GoldenSettings = Field(default_factory=GoldenSettings)
 
 

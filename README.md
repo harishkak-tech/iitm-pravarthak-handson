@@ -149,7 +149,7 @@ python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open `http://localhost:8000` (production) or `http://localhost:5173` (development).
-Public policy chat retains the last ten turns in browser session storage for 30 minutes of inactivity. New chat clears the transcript. Follow-ups use up to five recent exchanges for OpenAI query rewriting and retrieve fresh corpus evidence through /api/chat. The original /ask_rag endpoint remains single-turn. External tools and approvals stay in Admin Agent chat. Use **Admin login** in the top-right corner to sign in
+Public policy chat retains the last ten turns in browser session storage for 30 minutes of inactivity. New chat clears the transcript. Public chat uses a retrieval-only LangGraph agent through /api/chat. The OpenAI planner can use up to five recent exchanges to resolve references, inspect passages and request another search before generating one cited answer. Each turn can incur multiple model calls. The original /ask_rag endpoint remains single-turn. External tools and approvals stay in Admin Agent chat. Use **Admin login** in the top-right corner to sign in
 as `admin` with the configured password. The admin dashboard contains golden-run
 settings, score history, failed answers, judge reasoning and answer diagnostics.
 Use **Refresh results** after a golden run finishes. Browsing saved evaluations
@@ -247,7 +247,8 @@ for answer in answers:
 
 A string still returns one `RagAnswer`; a list returns an ordered list of answers.
 An empty list returns `[]`. Shared retrieval options apply to every question.
-The golden-set runner calls `ask_rag` with ten questions at a time and concurrency
+The [M3 evaluation guide](docs/milestones/M3/README.md#separate-m2-and-m3-golden-runs) covers agentic runs and paired comparison. Select `--mode agentic` for a fresh LangGraph agent per question or `--mode standard` for M2. Without a flag the saved mode applies, initially standard.
+The standard golden-set runner calls `ask_rag` with ten questions at a time and concurrency
 of ten. The final batch may be smaller. Judges run concurrently for each batch,
 with results and logs saved in input order. The next batch starts after judging
 finishes. Per-row elapsed time is the RAG batch wall time divided by its question

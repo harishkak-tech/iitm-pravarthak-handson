@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, StrictBool
 from api.web_admin import require_admin
 from api.metadata_review import router as review_router
 from src.agents import catalogue, session
-from src.agents.agent_loop import Agent
+from src.agents.agent_loop import Agent, answer_sources
 from src.agents.dynamic import PlannerMeter
 from src.agents.metrics import summarize
 from src.agents.tools import TOOLS, PolicyQuestion
@@ -68,6 +68,7 @@ class Turn:
     pending: dict | None = None
     ticket: str | None = None
     expires: float = 0
+    waiting_since: float = 0
     diagnostic: dict = field(default_factory=dict)
 
 
@@ -170,11 +171,11 @@ async def execute_turn(owner, turn, payload):
         result = await turn.graph.ainvoke(payload, turn.config)
         turn.elapsed += time.monotonic() - started
         plan = [step.tool for step in result["steps"]]
-        if not turn.pending:
-            audit.event("Planner usage", usage=turn.agent.provider.usage)
+        audit.event("Planner usage", usage=turn.agent.provider.usage)
         if result.get("__interrupt__"):
             turn.pending = result["__interrupt__"][0].value
-            turn.expires = time.monotonic() + 300
+            turn.waiting_since = time.monotonic()
+            turn.expires = turn.waiting_since + 300
             turn.ticket = secrets.token_urlsafe(24)
             return {"status": "pending", "plan": plan, "pending": review(turn)}
         result = turn.agent.record(result)
@@ -182,7 +183,7 @@ async def execute_turn(owner, turn, payload):
         planner_cost = turn.agent.provider.cost if turn.agent.provider else 0
         if turn.agent.provider and turn.agent.provider.usage:
             turn.agent.trace.insert(0, dict(tool="planner", **turn.agent.provider.usage))
-        prices = [planner_cost, *(r.cost_usd for r in calls)]
+        prices = [planner_cost, result.get("final",{}).get("cost",0), *(r.cost_usd for r in calls)]
         cost = None if None in prices else sum(prices)
         rid = str(uuid4())
         with closing(database()) as db, db:
@@ -194,7 +195,7 @@ async def execute_turn(owner, turn, payload):
             db.execute("INSERT INTO agent_traces VALUES(?,?)", (rid,json.dumps(turn.agent.trace)))
         return dict(trace=turn.agent.trace, id=rid, status=result["status"], answer=result["answer"], plan=plan,
                     planner=result.get("planner"), elapsed=turn.elapsed,
-                    sources=list(dict.fromkeys(s for r in calls for s in r.sources)))
+                    sources=answer_sources(result))
     finally:
         if not turn.ticket:
             turns.pop(owner, None)
@@ -211,7 +212,7 @@ async def ask(body: Question, owner=Depends(identity)):
     agent = Agent(session=memory, timeout=prefs.timeout, provider=PlannerMeter(),
                   tools={k:v for k,v in TOOLS.items() if k in selected})
     agent.circuits = circuits
-    turn = Turn(str(body.conversation),agent,workflow(agent),{"configurable":{"thread_id":uuid4().hex}})
+    turn = Turn(str(body.conversation),agent,workflow(agent),{"recursion_limit":100,"configurable":{"thread_id":uuid4().hex}})
     turns[owner] = turn
     return await advance(owner, turn, {"question":body.question})
 
@@ -222,6 +223,7 @@ async def decide(ticket: str, body: Decision, owner=Depends(identity)):
     if not turn or not turn.ticket or not secrets.compare_digest(turn.ticket, ticket):
         raise HTTPException(409, "Approval expired or already handled.")
     turn.ticket = None
+    turn.agent.deadline += time.monotonic() - turn.waiting_since
     return await advance(owner, turn, Command(resume=body.approve))
 
 
@@ -319,13 +321,13 @@ def traces(owner=Depends(identity)):
     with audit.connection() as db:
         return [dict(row) for row in db.execute(
             """SELECT id,created,channel,question,status,elapsed FROM retrieval_traces
-               WHERE owner IN (?, 'public') ORDER BY created DESC LIMIT 100""", (owner,))]
+               WHERE owner IN (?, 'public', 'golden') ORDER BY created DESC LIMIT 100""", (owner,))]
 
 
 @router.get("/traces/{rid}")
 def trace_detail(rid: UUID, owner=Depends(identity)):
     with audit.connection() as db:
-        row = db.execute("SELECT events FROM retrieval_traces WHERE id=? AND owner IN (?, 'public')",
+        row = db.execute("SELECT events FROM retrieval_traces WHERE id=? AND owner IN (?, 'public', 'golden')",
                          (str(rid), owner)).fetchone()
     if not row:
         raise HTTPException(404, "Trace unavailable or expired.")
