@@ -27,6 +27,8 @@ class PolicyQuestion(Args):
 
 
 class RetrievalQuery(PolicyQuestion):
+    scheme: str | None = Field(default=None, min_length=2, max_length=160,
+        description="Optional exact scheme name for extra candidates during hybrid or lexical reranking. Never a filter.")
     top_k: int = Field(ge=3, le=40, strict=True)
     strategy: Literal["semantic", "lexical", "hybrid"]
     rerank: bool = Field(strict=True)

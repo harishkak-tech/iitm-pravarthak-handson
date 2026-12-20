@@ -322,10 +322,13 @@ def chunk_corpus(
     metadata: MetadataSettings,
     corpus_settings: CorpusSettings,
     embedding: EmbeddingSettings,
+    documents=None,
 ) -> list[Chunk]:
     """Chunk configured PDF documents using the selected strategy."""
     chunks: list[Chunk] = []
-    for document in _load_pdf_documents(corpus_dir, corpus_settings=corpus_settings):
+    if documents is None:
+        documents = _load_pdf_documents(corpus_dir, corpus_settings=corpus_settings)
+    for document in documents:
         source = str(document["id"])
         section_path: list[str] = []
         for page in document["pages"]:
@@ -627,6 +630,10 @@ def build_index(
         corpus_settings=corpus_settings,
         embedding=embedding,
     )
+    return _embed_chunks(chunks, embedding)
+
+
+def _embed_chunks(chunks, embedding):
     vectors = embed_batch(
         [chunk.text for chunk in chunks],
         batch_size=embedding.batch_size,
@@ -906,25 +913,36 @@ def index_corpus_in_qdrant(
     collection_name: str | None = None,
     rag_settings: RagSettings | None = None,
     catalogue_db: str | Path | None = None,
-) -> int:
+    return_version: bool = False,
+) -> int | tuple[int, str | None]:
     """Stage the scheme tables and publish them only after Qdrant succeeds."""
     from src.agents.catalogue import DB, staged_catalogue
 
     rag = rag_settings or load_settings().rag
     resolved_collection_name = collection_name or rag.collection_name()
     directory = Path(corpus_dir or rag.corpus.directory)
-    with staged_catalogue(directory, catalogue_db or DB, corpus_settings=rag.corpus):
+    import os
+    from dotenv import load_dotenv
+    load_dotenv()
+    documents = None
+    if os.getenv("M3_EVIDENCE_MODE") == "chunks":
+        documents = _load_pdf_documents(directory, corpus_settings=rag.corpus)
+        chunks = chunk_corpus(directory, chunking=rag.chunking, metadata=rag.metadata,
+                              corpus_settings=rag.corpus, embedding=rag.embedding, documents=documents)
+        _embed_chunks(chunks, rag.embedding)
+    else:
         chunks = get_index(
-            directory,
-            chunking=rag.chunking,
-            metadata=rag.metadata,
-            corpus_settings=rag.corpus,
-            embedding=rag.embedding,
-            detect_corpus_changes=rag.corpus_change_detection_enabled,
+            directory, chunking=rag.chunking, metadata=rag.metadata, corpus_settings=rag.corpus,
+            embedding=rag.embedding, detect_corpus_changes=rag.corpus_change_detection_enabled,
         )
-        return persist_chunks_to_qdrant(
+    with staged_catalogue(directory, catalogue_db or DB, corpus_settings=rag.corpus,
+                          chunks=chunks, documents=documents):
+        count = persist_chunks_to_qdrant(
             chunks, collection_name=resolved_collection_name, rag_settings=rag,
         )
+    if return_version:
+        return count, snapshot_version(chunks) if rag.qdrant.versioned_ingestion_enabled else None
+    return count
 
 
 def load_published_qdrant_index(rag: RagSettings) -> tuple[list[Chunk], str]:

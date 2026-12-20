@@ -53,6 +53,16 @@ def ranked(args, rag, snapshot):
         hits = p.retrieve(args.query, index, k=candidates, use_qdrant=settings.use_qdrant,
                           strategy=args.strategy, rrf_k=settings.rrf_k, collection_name=rag.collection_name(),
                           rag_settings=rag, metadata_filters=filters)
+    if args.rerank and args.scheme and args.strategy != "semantic" and index:
+        from .shared_chunks import matched_ids
+        ids = matched_ids(args.scheme, version)
+        ids.difference_update(h["chunk_id"] for h in hits)
+        eligible = p._filter_index_by_metadata([c for c in index if c.chunk_id in ids], filters)
+        hints = [dict(chunk_id=c.chunk_id, source=c.source, metadata=c.metadata,
+                      text=c.text, score=0., catalogue_hint=True)
+                 for c in eligible if safe(c.text)][:min(k, 5)]
+        audit.event("Catalogue hints", candidates=len(hints), version=version)
+        hits = [*hits, *hints]
     if args.rerank:
         hits = p.rerank_with_cross_encoder(args.query, hits, top_k=k, model_name=settings.rerank_model)
     hits = hits[:k]

@@ -164,15 +164,18 @@ def contains(text, term):
     return bool(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text, re.I))
 
 
-def enrich(db, source, model, cached, checkpoint=None, *, reviewed=()):
+def enrich(db, source, model, cached, checkpoint=None, *, reviewed=(), chunk_rows=None):
     pages = db.execute("SELECT page,body FROM pages WHERE source=? ORDER BY page", (source,)).fetchall()
+    page_texts = dict(pages)
     records = db.execute("SELECT name,umbrella,level FROM scheme_metadata WHERE source=?", (source,)).fetchall()
     roots = {n.casefold(): n for n, _, level in records if level == "primary"}
     members = {(u, n.casefold()): n for n, u, level in records if level != "reference"}
     mode = os.getenv("M3_EVIDENCE_MODE", "quotes")
-    if mode not in ("quotes", "passages"):
-        raise ValueError("M3_EVIDENCE_MODE must be quotes or passages")
-    by_id = mode == "passages"
+    if mode not in ("quotes", "passages", "chunks"):
+        raise ValueError("M3_EVIDENCE_MODE must be quotes, passages or chunks")
+    by_id = mode != "quotes"
+    if mode == "chunks" and not chunk_rows:
+        raise ValueError("Shared chunk mode requires an ingestion index.")
     links = {}
     proposals = []
     invalid = []
@@ -190,9 +193,11 @@ def enrich(db, source, model, cached, checkpoint=None, *, reviewed=()):
         db.execute("INSERT INTO scheme_review VALUES (?,?,?,?)",
                    (source, item.page, reason, item.model_dump_json()))
 
-    for i, batch in enumerate(batches(pages), 1):
+    from .shared_chunks import chunk_batches
+    inputs = chunk_batches(chunk_rows) if mode == "chunks" else batches(pages)
+    for i, batch in enumerate(inputs, 1):
         if by_id:
-            parts = {part["id"]: part for part in passages(batch)}
+            parts = {part["id"]: part for part in (batch if mode == "chunks" else passages(batch))}
             payload = json.dumps(dict(source=source, known_roots=sorted(roots.values()),
                                       vocabulary=sorted(HINTS), passages=list(parts.values())), ensure_ascii=False)
         else:
@@ -217,8 +222,18 @@ def enrich(db, source, model, cached, checkpoint=None, *, reviewed=()):
                         continue
                     for ref in ids:
                         part = parts[ref]
+                        text = part["text"]
+                        if mode == "chunks":
+                            text = normalize(text)
+                            body = page_texts[part["page"]]
+                            if text not in body:
+                                # Structure-aware chunks can include a heading from another page.
+                                text = normalize(part["text"].split("\n\n", 1)[-1])
+                            if len(text) > 500:
+                                start = max(0, text.lower().find(proposed.name.lower()) - 150)
+                                text = text[start:start+500].strip()
                         item = Item(**proposed.model_dump(exclude={"evidence_ids"}),
-                                    page=part["page"], evidence=part["text"])
+                                    page=part["page"], evidence=text)
                         links[id(item)] = (ref, (key, position))
                         if item.level == "primary" and (item.parent or
                                 (item.umbrella and name_key(item.umbrella) != name_key(item.name))):

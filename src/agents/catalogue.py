@@ -1,12 +1,13 @@
 """Build an independent page index from the searchable PDFs, without changing Qdrant."""
 import hashlib
+import os
 import csv
 import sqlite3
 import argparse
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from . import metadata_llm, metadata_review
+from . import metadata_llm, metadata_review, shared_chunks
 from .scheme_metadata import SCHEMA, extract, normalize
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +16,7 @@ DB = ROOT / "data/m3_catalogue.db"
 
 
 @contextmanager
-def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
+def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None, chunks=None, documents=None):
     import pymupdf
 
     directory, target = Path(directory), Path(target)
@@ -27,11 +28,6 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
             if tables and not {"documents", "pages", "schemes"}.issubset(tables):
                 raise ValueError("Refusing to replace an unrelated SQLite database")
     files = sorted(directory.glob(corpus_settings.file_glob if corpus_settings else "*.pdf"))
-    ocr = None
-    if corpus_settings and corpus_settings.ocr_fallback_enabled:
-        from src.pipeline.pipeline import _load_pdf_documents
-        ocr = {Path(doc["id"]).stem: doc["pages"]
-               for doc in _load_pdf_documents(directory, corpus_settings=corpus_settings)}
     if not files:
         raise ValueError("No searchable PDFs found")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -45,6 +41,25 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
             db.execute("CREATE TABLE schemes(name TEXT PRIMARY KEY, source TEXT, page INTEGER, tags TEXT)")
             db.executescript(SCHEMA)
             model, cached = metadata_llm.prepare(db, target)
+            shared = model and os.getenv("M3_EVIDENCE_MODE") == "chunks"
+            grouped = None
+            if shared:
+                from src.pipeline import pipeline as p
+                if chunks is None:
+                    from src.settings_store import load_settings
+                    rag = load_settings().rag
+                    documents = p._load_pdf_documents(directory, corpus_settings=corpus_settings or rag.corpus)
+                    chunks = p.chunk_corpus(directory, chunking=rag.chunking, metadata=rag.metadata,
+                                            corpus_settings=corpus_settings or rag.corpus, embedding=rag.embedding,
+                                            documents=documents)
+                grouped = shared_chunks.group(chunks)
+                version = p.snapshot_version(chunks)
+                if set(grouped) != {file.stem for file in files}:
+                    raise ValueError("Chunk source files and catalogue PDFs differ.")
+            if documents is None and corpus_settings and corpus_settings.ocr_fallback_enabled:
+                from src.pipeline.pipeline import _load_pdf_documents
+                documents = _load_pdf_documents(directory, corpus_settings=corpus_settings)
+            parsed = {Path(d["id"]).stem: d["pages"] for d in documents} if documents is not None else None
             decided = metadata_review.decided_proposals(target) if model else set()
             checkpoint = metadata_llm.resume(target, cached) if model else None
             with (ROOT / "data/m3_schemes.tsv").open(encoding="utf8") as stream:
@@ -53,11 +68,11 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
                 lines = []
                 digest = hashlib.sha256(file.read_bytes()).hexdigest()
                 db.execute("INSERT INTO documents VALUES (?,?)", (file.name, digest))
-                if ocr is None:
+                if parsed is None:
                     with pymupdf.open(file) as doc:
                         pages = [(p.number + 1, p.get_text()) for p in doc]
                 else:
-                    pages = [(p["number"], p["text"]) for p in ocr.get(file.stem, [])]
+                    pages = [(p["number"], p["text"]) for p in parsed.get(file.stem, [])]
                 for number, text in pages:
                     body = normalize(text)
                     if body:
@@ -75,10 +90,13 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
                     extract(db, file.name, lines)
                     if model:
                         reviewed = {raw for source, sha, raw in decided if (source, sha) == (file.name, digest)}
-                        metadata_llm.enrich(db, file.name, model, cached, checkpoint, reviewed=reviewed)
+                        metadata_llm.enrich(db, file.name, model, cached, checkpoint, reviewed=reviewed,
+                                            chunk_rows=grouped[file.stem] if grouped else None)
             count = db.execute("SELECT count(DISTINCT source) FROM pages").fetchone()[0]
             if count != len(files):
                 raise ValueError("At least one PDF has no extractable text")
+            if grouped:
+                shared_chunks.map_evidence(db, grouped, version)
             db.commit()
         finally:
             db.close()
@@ -144,11 +162,19 @@ def main():
     parser.add_argument("--corpus-dir", type=Path)
     parser.add_argument("--db", type=Path, default=DB)
     parser.add_argument("--export", type=Path, help="Optional UTF-8 .tsv relationship report")
+    parser.add_argument("--map-only", action="store_true", help="Link existing catalogue evidence to published Qdrant chunks without extraction")
     args = parser.parse_args()
     if args.export and args.export.suffix.lower() != ".tsv":
         parser.error("--export requires a .tsv report path")
     from src.settings_store import load_settings
-    settings = load_settings().rag.corpus
+    rag = load_settings().rag
+    if args.map_only:
+        if args.export or args.corpus_dir:
+            parser.error("--map-only uses the existing catalogue and published collection only")
+        linked, total = shared_chunks.map_only(args.db, rag)
+        print(f"Mapped {linked} of {total} catalogue records. Unmapped: {total-linked}.")
+        return
+    settings = rag.corpus
     count = build(args.corpus_dir or settings.directory, args.db, corpus_settings=settings)
     print(f"Indexed {count} documents into {args.db}")
     db = sqlite3.connect(args.db)

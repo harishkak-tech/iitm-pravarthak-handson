@@ -35,6 +35,26 @@ The extractor collects proposals across each PDF before resolving scheme names a
 
 For quotation matching, the extractor tolerates case differences, whitespace and common typographic dashes and quotation marks. It stores the actual indexed passage. If the cited page fails, a quote of at least 24 characters can be relocated when it matches exactly one page after normalization. Paraphrases, unsupported names and ambiguous page matches still require review. The metadata rebuild summary compares proposals before and after the rebuild. A cleared proposal may have been resolved or dropped, so inspect published records separately.
 
+## Shared retrieval chunks
+
+For an existing versioned Qdrant collection, start with the following command from the repository root. Use the same database and collection as the running application. Keep ingestion idle.
+
+```bash
+python scripts/extract_scheme_metadata.py --map-only
+```
+
+This reads the published text and version without fetching vectors. It replaces only the SQLite `scheme_chunks` links in a transaction. It requires matching document names, maps unambiguous evidence on the same page to overlapping chunks, and prints the number of catalogue rows with at least one link. It makes no model calls and leaves the review queue, answers, existing metadata and Qdrant unchanged. An unmapped record can still be found through regular search. Mapping does not revalidate rejected proposals or reduce the Pending count.
+
+For a fresh ingestion using shared chunks, opt in explicitly. New LLM calls can incur charges. The existing quotes and passages modes remain available.
+
+```bash
+M3_METADATA_MODE=llm M3_EVIDENCE_MODE=chunks python scripts/ingest_qdrant.py
+```
+
+This parses the PDFs once using the saved corpus settings, generates the configured chunks once and sends groups of the same chunks to the extractor. The model selects actual chunk IDs. The validator checks page text so an inherited heading alone cannot supply the evidence. Publication retains the original chunk IDs, source, page and version. The standalone extraction command with the same environment variables reconstructs chunks from local PDFs without writing vectors. A local snapshot different from the published version cannot supply retrieval hints. Re-run mapping after a legacy rebuild or a manual correction.
+
+The planner can supply the exact scheme name or an alias in the policy tool's optional `scheme` field. Hybrid and lexical searches with reranking always run their normal search first. Up to five additional mapped candidates can join the reranking pool under the same metadata filters. Missing links, outdated versions, or an inaccessible catalogue leave the original search intact. Semantic-only and non-reranked searches do not use the links. Restart the backend after deploying the new code.
+
 ## Passage-ID pilot
 
 Both extraction and vector ingestion accept the environment setting `M3_EVIDENCE_MODE=passages`. The default remains `quotes`. Page-level re-extraction in Admin still uses quotes. Switching formats requires new paid calls because the response schema and cache key change. Use a separate database to protect the production cache and review history.

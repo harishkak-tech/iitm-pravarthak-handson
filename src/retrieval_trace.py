@@ -35,7 +35,7 @@ def event(stage, **fields):
 def arguments(args):
     fields = {}
     for key, value in args.items():
-        if key not in {"query","terms","level","umbrella","service","percent","strategy","top_k","rerank","source","page"}:
+        if key not in {"query","terms","level","umbrella","service","percent","strategy","top_k","rerank","source","page","scheme"}:
             fields[key] = "[withheld]"
         elif isinstance(value, list):
             fields[key] = [clean(term) for term in value]

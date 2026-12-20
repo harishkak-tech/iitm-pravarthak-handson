@@ -112,6 +112,12 @@ def publish(db, source, item):
         method='manual',tags=excluded.tags,review_required=0""",
         (source,item.umbrella,item.parent,item.name,item.level,item.page,item.evidence,
          " ".join(dict.fromkeys(item.tags)).lower()))
+    # Mapping may predate a corrected page or relationship. Resume ordinary search
+    # for this row until the next mapping refresh.
+    if any(db.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE type='table' AND name='scheme_chunks'").fetchone()
+           for schema in ("main", "catalogue") if schema in {r[1] for r in db.execute("PRAGMA database_list")}):
+        db.execute("DELETE FROM scheme_chunks WHERE source=? AND umbrella=? AND name=?",
+                   (source, item.umbrella, item.name))
     db.execute("DELETE FROM scheme_aliases WHERE source=? AND name=?", (source,item.name))
     for alias in item.aliases:
         db.execute("INSERT OR IGNORE INTO scheme_aliases VALUES (?,?,?,?,?)",

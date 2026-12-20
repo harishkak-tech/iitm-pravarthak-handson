@@ -16,8 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.pipeline.pipeline import get_index, index_corpus_in_qdrant, qdrant_log_context
-from src.pipeline.lifecycle import snapshot_version
+from src.pipeline.pipeline import index_corpus_in_qdrant, qdrant_log_context
 from src.pipeline.logging_config import get_logger
 from src.settings_store import load_settings
 
@@ -37,20 +36,17 @@ def main() -> None:
     get_logger().info(destination)
     print(destination, flush=True)
 
-    count = index_corpus_in_qdrant(
+    count, version = index_corpus_in_qdrant(
         rag_settings.corpus.directory,
+        return_version=True,
         collection_name=collection_name,
         rag_settings=rag_settings,
         catalogue_db=args.catalogue_db,
     )
     print(f"Stored {count} chunks in Qdrant collection '{collection_name}'.")
     print("Published scheme metadata to", args.catalogue_db or ROOT / "data/m3_catalogue.db")
-    chunks = get_index(rag_settings.corpus.directory, chunking=rag_settings.chunking,
-                       metadata=rag_settings.metadata, corpus_settings=rag_settings.corpus,
-                       embedding=rag_settings.embedding,
-                       detect_corpus_changes=rag_settings.corpus_change_detection_enabled)
     if rag_settings.qdrant.versioned_ingestion_enabled:
-        print(f"Published knowledge-base version: {snapshot_version(chunks)}")
+        print(f"Published knowledge-base version: {version}")
     else:
         print("Unversioned mode: this collection retains only the current ingestion.")
 
