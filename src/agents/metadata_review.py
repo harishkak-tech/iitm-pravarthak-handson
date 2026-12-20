@@ -23,6 +23,15 @@ def ledger(target):
         yield db
 
 
+def decided_proposals(target):
+    """Prevent cached, previously reviewed proposals from becoming new automatic records."""
+    if not target.with_name(target.name + ".reviews.db").is_file():
+        return set()
+    with ledger(target) as db:
+        return {(source, digest, json.dumps(json.loads(original)["proposal"], sort_keys=True))
+                for source, digest, original in db.execute("SELECT source,digest,original FROM decisions")}
+
+
 def pending(db):
     rows = db.execute("""SELECT r.rowid AS rid, r.source,d.digest,r.page,r.reason,r.proposal
                           FROM scheme_review r JOIN documents d ON r.source=d.source

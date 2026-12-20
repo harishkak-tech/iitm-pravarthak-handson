@@ -45,6 +45,7 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
             db.execute("CREATE TABLE schemes(name TEXT PRIMARY KEY, source TEXT, page INTEGER, tags TEXT)")
             db.executescript(SCHEMA)
             model, cached = metadata_llm.prepare(db, target)
+            decided = metadata_review.decided_proposals(target) if model else set()
             checkpoint = metadata_llm.resume(target, cached) if model else None
             with (ROOT / "data/m3_schemes.tsv").open(encoding="utf8") as stream:
                 seeds = list(csv.DictReader(stream, delimiter="\t"))
@@ -73,7 +74,8 @@ def staged_catalogue(directory=PDFS, target=DB, *, corpus_settings=None):
                 if lines:
                     extract(db, file.name, lines)
                     if model:
-                        metadata_llm.enrich(db, file.name, model, cached, checkpoint)
+                        reviewed = {raw for source, sha, raw in decided if (source, sha) == (file.name, digest)}
+                        metadata_llm.enrich(db, file.name, model, cached, checkpoint, reviewed=reviewed)
             count = db.execute("SELECT count(DISTINCT source) FROM pages").fetchone()[0]
             if count != len(files):
                 raise ValueError("At least one PDF has no extractable text")

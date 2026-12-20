@@ -154,3 +154,66 @@ def test_oci_level_validation_and_resume(tmp_path, monkeypatch):
         assert db.execute("SELECT count(*) FROM scheme_components").fetchone()[0] == 2
         assert dict(db.execute("SELECT reason,count(*) FROM scheme_review GROUP BY reason")) == {
             "invalid fields: level": 2, "ambiguous primary relationship": 2}
+
+
+def test_document_reconciliation_reuses_cache_and_keeps_passages(tmp_path, monkeypatch):
+    import json
+    from src.agents import metadata_llm
+    monkeypatch.setenv("M3_METADATA_MODE", "llm")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    target = tmp_path / "test.db"
+    name = "Urban Jobs Scheme"
+    pages = ["UJS supports urban youth.", "Urban Jobs Scheme (UJS)",
+             "UJS offers paid training - for women.", "Training Track is part of UJS."]
+    with pymupdf.open() as doc:
+        for text in pages:
+            doc.new_page().insert_text((50, 60), text)
+        doc.save(tmp_path / "jobs.pdf")
+    monkeypatch.setattr(metadata_llm, "batches", lambda rows: (
+        [dict(page=n, text=text)] for n, text in rows))
+    calls = []
+
+    def respond(model, payload):
+        page = json.loads(payload)["pages"][0]["page"]
+        calls.append(page)
+        items = {
+            1: [dict(name=name, level="primary", page=1, evidence=pages[0], tags=["youth"])],
+            2: [],
+            3: [dict(name=name, level="primary", page=1,
+                     evidence="UJS offers PAID training \u2013 for women.", tags=["women"])],
+            4: [dict(name="Training Track", level="component", page=4, umbrella="UJS",
+                     evidence=pages[3])],
+        }
+        return json.dumps({"items": items[page]})
+
+    monkeypatch.setattr(metadata_llm, "request_batch", respond)
+    for _ in range(2):
+        build(tmp_path, target)
+    assert calls == [1, 2, 3, 4]
+    assert hierarchy("UJS", "component", target)[0][0] == "Training Track"
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT count(*) FROM scheme_review").fetchone() == (0,)
+        assert db.execute("SELECT page,evidence FROM scheme_aliases WHERE alias='UJS'").fetchall() == [(2,pages[1])]
+        assert db.execute("SELECT page,evidence FROM scheme_evidence WHERE name=? ORDER BY page",
+                          (name,)).fetchall() == [(1,pages[0]),(3,pages[2])]
+        tags, = db.execute("SELECT tags FROM scheme_metadata WHERE name=?", (name,)).fetchall()
+        assert {"women","youth"} <= set(tags[0].split())
+
+
+def test_recovery_rejects_ambiguous_or_unsupported_evidence():
+    from src.agents.metadata_llm import Item
+    from src.agents.metadata_evidence import DocumentEvidence
+    name = "Urban Jobs Scheme"
+    quote = "UJS provides training worth 5000."
+    item = Item(name=name, level="primary", page=2, evidence=quote)
+    pages = [(1, name + " (UJS)"), (2, quote)]
+    doc = DocumentEvidence(pages, [name], {})
+    assert doc.recover(item).evidence == quote
+    assert doc.recover(item.model_copy(update={"evidence": quote.replace("5000","500")})) is None
+    assert doc.recover(item.model_copy(update={"evidence": "UJS offers free training."})) is None
+    other = "Union Jobs Scheme"
+    ambiguous = DocumentEvidence(pages + [(3, other+" (UJS)")], [name,other], {})
+    assert ambiguous.recover(item) is None
+    repeated = DocumentEvidence(pages + [(3,quote)], [name], {})
+    assert repeated.recover(item.model_copy(update={"page":1})) is None
+    assert DocumentEvidence([(1,quote)], [name], {}).recover(item) is None

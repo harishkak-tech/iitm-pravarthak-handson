@@ -71,6 +71,16 @@ export default function MetadataReview({token,onExpired}) {
     });
   }
   const visible=queue.filter(r=>[label(r),r.source,r.reason].join(' ').toLowerCase().includes(filter.toLowerCase()));
+  const groups=new Map();
+  for(const r of visible){
+    const p=r.proposal;
+    const key=JSON.stringify([r.source,r.reason,p?.name?.toLowerCase?.() || r.id,p?.level,p?.umbrella,p?.parent]);
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(r);
+  }
+  const rowButton=r=><button key={r.id} className="quiet" disabled={busy} onClick={()=>open(r)}>
+    <strong>{label(r)}</strong><span>{r.reason}</span><small>{r.source} / {r.page?'p. '+r.page:'Page unknown'}</small>
+  </button>;
   const roots=preview?.schemes.filter(s=>s.level==='primary')||[];
   const parents=preview?.schemes.filter(s=>s.umbrella===draft.umbrella)||[];
   return <section className="card agent metadataReview">
@@ -103,9 +113,12 @@ export default function MetadataReview({token,onExpired}) {
       <p>Each successful rebuild replaces this queue. Review the source evidence before publishing.</p>
       <input aria-label="Filter proposals" placeholder="Filter by name, document or reason" value={filter} onChange={e=>setFilter(e.target.value)}/>
       {!busy&&!error&&!visible.length && <p>{queue.length?'No matching proposals.':'No pending proposals.'}</p>}
-      <div className="reviewQueue">{visible.map(r=><button key={r.id} className="quiet" disabled={busy} onClick={()=>open(r)}>
-        <strong>{label(r)}</strong><span>{r.reason}</span><small>{r.source} / {r.page?'p. '+r.page:'Page unknown'}</small>
-      </button>)}</div>
+      <small>{visible.length} proposals in {groups.size} groups. Each decision applies to one proposal.</small>
+      <div className="reviewQueue">{Array.from(groups,([key,rows])=>rows.length===1
+        ? rowButton(rows[0])
+        : <details key={key}><summary>{label(rows[0])} ({rows.length}) · {rows[0].reason} · {rows[0].source}</summary>
+            {rows.map(rowButton)}
+          </details>)}</div>
     </> : <>
       <div className="agentLine"><button className="quiet" disabled={busy} onClick={()=>setSelected(null)}>Back to queue</button>
         <strong>{selected.reason}</strong></div>

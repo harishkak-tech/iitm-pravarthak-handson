@@ -25,7 +25,15 @@ The standalone command skips embeddings and Qdrant. By default both jobs use Ope
 
 The staged database caches model responses in metadata_batches and reuses matching batches from the last published snapshot when the text, prompt, model and document context match. Evidence must appear on the cited page. Check scheme_aliases for printed abbreviations and scheme_review for unresolved or rejected proposals. Accepted rows retain review_required=1. A matching quote cannot prove the classification. Invalid response structure or provider failure stops publication.
 
- Both commands accept --corpus-dir. For a separate snapshot use --db with the standalone job or --catalogue-db with ingestion. Use a dedicated database per corpus. The default destination is shared regardless of the Qdrant collection name. Use searchable PDFs or configure the existing OCR fallback for scans.
+Both commands accept --corpus-dir. For a separate snapshot use --db with the standalone job or --catalogue-db with ingestion. Use a dedicated database per corpus. The default destination is shared regardless of the Qdrant collection name. Use searchable PDFs or configure the existing OCR fallback for scans.
+
+## Document-level checks during generation
+
+The model returns a strict JSON schema through OpenAI Structured Outputs. The extractor validates each proposal locally after receiving the batch. Rebuilds reuse matching cached responses and apply the current checks without an additional model pass.
+
+The extractor collects proposals across each PDF before resolving scheme names and parents. A printed long form followed by an acronym in parentheses can support acronym-only passages elsewhere in that PDF. Competing expansions, including some OCR errors, prevent automatic linking. Repeated mentions share one relationship record and retain their supporting passages in `scheme_evidence`. The Admin review screen groups repeated proposals by document, scheme, reason and relationship. Each decision remains specific to its proposal.
+
+For quotation matching, the extractor tolerates case differences, whitespace and common typographic dashes and quotation marks. It stores the actual indexed passage. If the cited page fails, a quote of at least 24 characters can be relocated when it matches exactly one page after normalization. Paraphrases, unsupported names and ambiguous page matches still require review. The metadata rebuild summary compares proposals before and after the rebuild. A cleared proposal may have been resolved or dropped, so inspect published records separately.
 
 ## SQLite records
 
@@ -35,6 +43,7 @@ The staged database caches model responses in metadata_batches and reuses matchi
 | schemes | Legacy tags seeded only when a page anchor matches |
 | entities | Unique names across documents |
 | scheme_metadata | Source-specific primary, component and reference records with umbrella, immediate parent, evidence, page, extraction method, suggested tags and review flag |
+| scheme_evidence | Distinct source passages and tags for verified LLM proposals, including repeated mentions |
 | primary_schemes | View of main subjects, including Acts, policies and schemes |
 | scheme_components | View of subordinate schemes, entitlements and programme components |
 | referenced_schemes | View of mentions outside the parent hierarchy |
