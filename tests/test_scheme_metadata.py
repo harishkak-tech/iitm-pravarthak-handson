@@ -92,6 +92,7 @@ def test_model_enrichment_cache_and_rollback(tmp_path, monkeypatch):
             dict(name="Urban Jobs Scheme", aliases=["UJS", "Fabricated"], level="primary", page=1,
                  evidence="Urban Jobs Scheme (UJS) for urban youth"),
             dict(name="Training Track", umbrella="UJS", level="component", page=1,
+                 aliases=None, tags=None,
                  evidence="Training Track is a component of Urban Jobs Scheme"),
             dict(name="PM Vishwakarma", umbrella="Urban Jobs Scheme", level="reference", page=1,
                  evidence="Linked to PM Vishwakarma"),

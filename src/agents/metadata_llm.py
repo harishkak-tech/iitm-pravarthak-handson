@@ -9,7 +9,7 @@ from contextlib import closing
 from typing import Literal
 
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .scheme_metadata import HINTS, normalize
 
@@ -38,6 +38,12 @@ class Item(BaseModel):
     page: int = Field(gt=0)
     evidence: str = Field(min_length=2, max_length=500)
     tags: list[str] = Field(default_factory=list)
+
+    @field_validator("aliases", "tags", mode="before")
+    @classmethod
+    def normalize_optional_lists(cls, value):
+        """Treat explicit JSON null like an omitted optional list."""
+        return [] if value is None else value
 
 
 class Batch(BaseModel):
