@@ -16,6 +16,7 @@ function editable(item) {
 
 export default function MetadataReview({token,onExpired}) {
   const [queue,setQueue]=useState([]);
+  const [rebuild,setRebuild]=useState(null);
   const [selected,setSelected]=useState(null);
   const [preview,setPreview]=useState(null);
   const [draft,setDraft]=useState({});
@@ -37,8 +38,10 @@ export default function MetadataReview({token,onExpired}) {
     finally {setBusy(false);}
   }
   async function refresh() {
-    const entries=await call();
-    setQueue(entries);setHistory(null);setSelected(null);setPreview(null);setSuggestions(null);
+    const data=await call('?include_refresh=true');
+    setQueue(Array.isArray(data) ? data : data.pending);
+    setRebuild(data.refresh ?? null);
+    setHistory(null);setSelected(null);setPreview(null);setSuggestions(null);
   }
   useEffect(()=>{act(refresh);},[]);
   const showHistory=start=>act(async()=>{
@@ -75,7 +78,7 @@ export default function MetadataReview({token,onExpired}) {
       <button className="quiet" disabled={busy} onClick={()=>act(refresh)}>Refresh</button>
     </div>
     <nav>
-      <button className={history?'quiet':'selected'} disabled={busy} onClick={()=>setHistory(null)}>Pending ({queue.length})</button>
+      <button className={history?'quiet':'selected'} disabled={busy} onClick={()=>act(refresh)}>Pending ({queue.length})</button>
       <button className={history?'selected':'quiet'} disabled={busy} onClick={()=>showHistory(0)}>Decision history</button>
     </nav>
     {busy && <p role="status">Loading...</p>}
@@ -95,7 +98,9 @@ export default function MetadataReview({token,onExpired}) {
         <button disabled={busy||history.length<50} onClick={()=>showHistory(offset+50)}>Next</button>
       </div>
     </> : !selected ? <>
-      <p>Resolve extraction errors and uncertain relationships. Review source evidence before publishing.</p>
+      {rebuild && <p>Last successful rebuild on {new Date(rebuild.published*1000).toLocaleString()}.
+        {' '}{rebuild.cleared} cleared, {rebuild.recurring} flagged again, {rebuild.added} new.</p>}
+      <p>Each successful rebuild replaces this queue. Review the source evidence before publishing.</p>
       <input aria-label="Filter proposals" placeholder="Filter by name, document or reason" value={filter} onChange={e=>setFilter(e.target.value)}/>
       {!busy&&!error&&!visible.length && <p>{queue.length?'No matching proposals.':'No pending proposals.'}</p>}
       <div className="reviewQueue">{visible.map(r=><button key={r.id} className="quiet" disabled={busy} onClick={()=>open(r)}>

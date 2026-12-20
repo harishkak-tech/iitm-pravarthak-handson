@@ -37,6 +37,27 @@ def pending(db):
     return result
 
 
+def _previous_keys(target):
+    """Only compare identities. Never copy unanswered proposals into a new build."""
+    if not target.is_file() or not target.stat().st_size:
+        return set()
+    with closing(sqlite3.connect(target.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheme_review'").fetchone():
+            return set()
+        return set(pending(db))
+
+
+def latest_refresh(db):
+    """Older catalogues remain readable until their next successful rebuild."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_refresh'").fetchone():
+        return None
+    published, cleared, recurring, added = db.execute(
+        "SELECT published, cleared, recurring, added FROM review_refresh"
+    ).fetchone()
+    return dict(published=published, cleared=cleared, recurring=recurring, added=added)
+
+
 def page_text(db, source, page):
     row = db.execute("SELECT body FROM pages WHERE source=? AND page=?", (source,page)).fetchone()
     if not row:
@@ -117,18 +138,17 @@ def decide(target, key, reviewer, action, item, note):
 def replace(staged, target):
     """Apply decisions to the completed snapshot under the same lock as approvals."""
     with ledger(target) as audit:
+        previous = _previous_keys(target)
         with closing(sqlite3.connect(staged)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
             documents = dict(db.execute("SELECT source,digest FROM documents"))
-            queue = pending(db)
+            resolved = set()
             for decision in audit.execute("SELECT * FROM decisions ORDER BY id"):
                 source = decision["source"]
                 if documents.get(source) != decision["digest"]:
                     continue
-                entry = queue.pop(decision["key"], None)
-                if entry:
-                    remove(db, entry)
+                resolved.add(decision["key"])
                 if decision["action"] == "approve":
                     item = Item.model_validate_json(decision["correction"])
                     try:
@@ -136,4 +156,15 @@ def replace(staged, target):
                     except ValueError as exc:
                         db.execute("INSERT INTO scheme_review VALUES (?,?,?,?)",
                                    (source,item.page,"Recheck correction: "+str(exc),decision["correction"]))
+            # Apply decisions after replay so previously resolved rechecks also stay closed.
+            queue = pending(db)
+            for key in resolved.intersection(queue):
+                remove(db, queue.pop(key))
+            current = set(queue)
+            db.execute("""CREATE TABLE review_refresh(
+                published REAL, cleared INTEGER, recurring INTEGER, added INTEGER)""")
+            db.execute("INSERT INTO review_refresh VALUES (?,?,?,?)", (
+                time.time(), len(previous - current), len(previous & current), len(current - previous)
+            ))
+        # Publishing replaces the entire previous queue, only after the new one is ready.
         staged.replace(target)

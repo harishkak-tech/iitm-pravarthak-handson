@@ -48,6 +48,72 @@ def queue(client):
     return client.get(URL, headers=AUTH).raise_for_status().json()
 
 
+def test_rebuild_replaces_pending_only_on_success(review_client, tmp_path, monkeypatch):
+    c = review_client
+
+    def snapshot():
+        return c.get(URL+"?include_refresh=true", headers=AUTH).raise_for_status().json()
+
+    first = snapshot()
+    assert first["pending"] == queue(c)
+    assert first["refresh"]["added"] == 2
+    original, stale = first["pending"]
+    # A cached rebuild flags the same items again without appending duplicates.
+    catalogue.build(tmp_path, catalogue.DB)
+    cached = snapshot()
+    assert cached["pending"] == first["pending"]
+    assert cached["refresh"]["recurring"] == 2
+    assert cached["refresh"]["added"] == cached["refresh"]["cleared"] == 0
+
+    def interrupted(*args):
+        raise TimeoutError("provider unavailable")
+
+    monkeypatch.setenv("M3_METADATA_MODEL", "test-model-v2")
+    monkeypatch.setattr(metadata_llm, "request_batch", interrupted)
+    with pytest.raises(TimeoutError):
+        catalogue.build(tmp_path, catalogue.DB)
+    assert snapshot() == cached
+
+    new = dict(name="New proposal", level="primary", page=1, evidence="Unverified")
+    monkeypatch.setattr(metadata_llm, "request_batch", lambda *args: json.dumps({
+        "items": [original["proposal"], new, new]
+    }))
+    catalogue.build(tmp_path, catalogue.DB)
+    latest = snapshot()
+    assert [r["proposal"]["name"] for r in latest["pending"]] == ["New proposal", "Job Training"]
+    assert {k: latest["refresh"][k] for k in ("cleared", "recurring", "added")} == {
+        "cleared": 1, "recurring": 1, "added": 1}
+    assert c.get(URL+"/"+stale["id"], headers=AUTH).status_code == 409
+    assert c.get(URL+"/history", headers=AUTH).json() == []
+
+    monkeypatch.setenv("M3_METADATA_MODEL", "test-model-v3")
+    monkeypatch.setattr(metadata_llm, "request_batch", lambda *args: '{"items":[]}')
+    catalogue.build(tmp_path, catalogue.DB)
+    assert snapshot()["refresh"]["cleared"] == 2
+    assert queue(c) == []
+
+
+def test_rejected_recheck_stays_closed_on_rebuild(review_client, tmp_path, monkeypatch):
+    from src.agents import metadata_review
+    c = review_client
+    for entry in queue(c):
+        body = (dict(action="approve", item=corrected()) if entry["proposal"]["name"] == "Job Training"
+                else dict(action="reject"))
+        c.post(URL+"/"+entry["id"]+"/decision", json=body, headers=AUTH).raise_for_status()
+
+    def unavailable_parent(*args):
+        raise ValueError("Parent missing")
+
+    monkeypatch.setattr(metadata_review, "publish", unavailable_parent)
+    catalogue.build(tmp_path, catalogue.DB)
+    warning, = queue(c)
+    assert warning["reason"] == "Recheck correction: Parent missing"
+    c.post(URL+"/"+warning["id"]+"/decision", json={"action": "reject"}, headers=AUTH).raise_for_status()
+    catalogue.build(tmp_path, catalogue.DB)
+    assert queue(c) == []
+    assert len(c.get(URL+"/history", headers=AUTH).json()) == 3
+
+
 def test_review_edit_approve_reject_and_rebuild(review_client,tmp_path):
     c = review_client
     assert c.get(URL).status_code == 401

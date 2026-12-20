@@ -63,6 +63,12 @@ SELECT source FROM documents EXCEPT SELECT source FROM primary_schemes;
 
 ## Reviewing proposals
 
+Each successful extraction replaces the Pending queue for that catalogue. Unapproved proposals from the previous build disappear unless the current extraction flags them again. A failed build leaves the published queue and its last rebuild summary unchanged. Cleanup creates no rejection decisions.
+
+After a CLI extraction, select **Refresh** in **Admin > Metadata review**. The latest rebuild summary compares distinct proposals with the queue immediately before publication. **Cleared** means a previous proposal is absent, **flagged again** means the same issue still exists and **new** means it was absent from the previous queue. Matching uses the document name and hash, page, reason and proposal. Cached results can flag the same issue again. Reject a proposal to suppress that exact issue on future builds of the same PDF.
+
+The Pending count reflects later review decisions. The rebuild counts stay fixed until the next successful extraction. Older catalogues show the counts after their next rebuild.
+
 Open **Admin > Workspace > Metadata review** after running extraction. Filter by proposal, document or reason. Check the indexed page text against the original PDF when OCR or formatting is uncertain. Select another indexed page if the proposed page was incorrect. Use an exact passage containing the corrected name and any printed aliases.
 
 - **Approve and publish** writes to the active SQLite catalogue immediately with method manual and review_required=0. An approval for an existing source, umbrella and name updates that row. Approve parent schemes before their components. Choose beneficiary tags supported by the evidence.

@@ -165,6 +165,10 @@ def main():
             print(f"{level}: {count}")
         for table in ("metadata_batches", "scheme_aliases", "scheme_review"):
             print(table, db.execute(f"SELECT count(*) FROM {table}").fetchone()[0])
+        refresh = metadata_review.latest_refresh(db)
+        if refresh:
+            print(f"Pending proposals after rebuild: {refresh['cleared']} cleared, "
+                  f"{refresh['recurring']} flagged again, {refresh['added']} new")
         for source, in db.execute("SELECT source FROM documents EXCEPT SELECT source FROM primary_schemes"):
             print("Needs primary review:", source)
     finally:

@@ -28,10 +28,13 @@ def snapshot():
 
 
 @router.get("")
-def queue():
+def queue(include_refresh: bool = False):
     with snapshot() as db:
-        return [{k:v for k,v in row.items() if k not in ("rid","rows","digest")}
-                for row in review.pending(db).values()]
+        entries = [{k:v for k,v in row.items() if k not in ("rid","rows","digest")}
+                   for row in review.pending(db).values()]
+        if include_refresh:
+            return {"pending": entries, "refresh": review.latest_refresh(db)}
+        return entries
 
 
 @router.get("/history")
