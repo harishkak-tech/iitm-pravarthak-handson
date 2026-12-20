@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {request} from './api.js';
+import {chatCommand} from './chat.js';
 import './agent.css';
 
 const labels = {
@@ -12,7 +13,7 @@ const metrics = {task_success:'Task success', grounded:'Grounded', hallucination
 const pretty = (key,n) => n == null ? '—' : key.includes('seconds') ? n.toFixed(3) :
   key.includes('cost') ? n.toFixed(5) : (100*n).toFixed(1)+'%';
 
-export default function AgentPanel({token,onExpired}) {
+export default function AgentPanel({token,onExpired,activeChat}) {
   const [data,setData] = useState(null);
   const [sid,setSid] = useState(()=>crypto.randomUUID());
   const [conversation,setConversation] = useState({context:{},messages:[]});
@@ -20,7 +21,6 @@ export default function AgentPanel({token,onExpired}) {
   const [last,setLast] = useState(null);
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
-  const [model,setModel] = useState(false);
   const [memory,setMemory] = useState(true);
   const [enabled,setEnabled] = useState(null);
   const [report,setReport] = useState(null);
@@ -35,12 +35,14 @@ export default function AgentPanel({token,onExpired}) {
   }
   async function load(id){
     const next=await call();
+    const selected=next.pending?.conversation || id || activeChat.current || next.conversations[0]?.sid || sid;
+    const history=await call('/sessions/'+selected);
+    activeChat.current=selected;
     setData(next);
-    const selected=next.pending?.conversation || id;
     setSid(selected);
-    setConversation(await call('/sessions/'+selected));
+    setConversation(history);
   }
-  useEffect(()=>{action(()=>load(sid))},[]);
+  useEffect(()=>{action(()=>load())},[]);
   const active=data?.conversations.find(c=>c.sid===sid);
   useEffect(()=>{
     if(!active || busy) return;
@@ -49,9 +51,21 @@ export default function AgentPanel({token,onExpired}) {
   },[active,busy,sid]);
   const pending=data?.pending;
   const tools=enabled ?? data?.tools ?? [];
+  async function startChat(clear=false){
+    const fresh=crypto.randomUUID();
+    if(clear) await call('/sessions/'+sid,'DELETE');
+    activeChat.current=fresh;
+    setSid(fresh);
+    setConversation({context:{},messages:[]});
+    setQuestion('');
+    setLast(null);
+    await load(fresh);
+  }
   async function submit(approval){
+    const command=!pending && chatCommand(question);
+    if(command) return startChat(command==='clear');
     const response=pending ? await call('/review/'+pending.ticket,'POST',{approve:approval})
-      : await call('/ask','POST',{question,conversation:sid,memory,model,enabled:tools});
+      : await call('/ask','POST',{question,conversation:sid,memory,enabled:tools});
     setLast({...response,question:pending ? last?.question : question});
     setQuestion('');
     await load(sid);
@@ -74,16 +88,16 @@ export default function AgentPanel({token,onExpired}) {
           {!data.conversations.some(c=>c.sid===sid)&&<option value={sid}>New conversation</option>}
           {data.conversations.map(c=><option key={c.sid} value={c.sid}>{c.title?.slice(0,55)} · {c.sid.slice(0,6)}</option>)}
         </select>
-        <button className="quiet" disabled={busy||!!pending} onClick={()=>choose(crypto.randomUUID())}>+ New</button>
-        <button className="quiet" disabled={busy||!!pending||!recent.length} onClick={()=>action(async()=>{
+        <button className="quiet" disabled={busy||!!pending} onClick={()=>action(()=>startChat())}>+ New chat</button>
+        <button className="quiet" disabled={busy||!!pending||(!active&&!last)} onClick={()=>action(async()=>{
           if(window.confirm('Delete this conversation and its context?')){
-            await call('/sessions/'+sid,'DELETE');setLast(null);await load(crypto.randomUUID())
+            await startChat(true)
           }
-        })}>Delete chat</button>
+        })}>Clear history</button>
       </div>
       <details><summary>Tools, planner and memory</summary>
         <fieldset disabled={busy||!!pending}>
-          <label><input type="checkbox" checked={model} onChange={e=>setModel(e.target.checked)}/> OpenAI planner</label>
+          <span>OpenAI selects tools for each request.</span>
           <label><input type="checkbox" checked={memory} onChange={e=>{setMemory(e.target.checked);setLast(null)}}/> Session memory</label>
           {data.tools.map(t=><label key={t}><input type="checkbox" checked={tools.includes(t)}
             onChange={e=>setEnabled(e.target.checked?[...tools,t]:tools.filter(x=>x!==t))}/> {labels[t]}</label>)}
@@ -108,7 +122,7 @@ export default function AgentPanel({token,onExpired}) {
       <form onSubmit={e=>{e.preventDefault();action(()=>submit())}}>
         <textarea aria-label="Agent question" placeholder="Ask a question or follow up…" maxLength={1000} disabled={busy}
           value={question} onChange={e=>setQuestion(e.target.value)}/>
-        <div className="form-footer"><span>{memory?'Last 10 turns · 30 min inactivity limit':'Memory off'}</span>
+        <div className="form-footer"><span>Type "clear history" or "new chat". {memory?'Last 10 turns · 30 min inactivity limit':'Memory off'}</span>
         <button disabled={busy||!question.trim()}>Send</button></div></form>}
     </>}
     {data&&view==='Run metrics'&&<>

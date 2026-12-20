@@ -33,7 +33,6 @@ def identity(token: str = Depends(require_admin)):
 
 class Preferences(BaseModel):
     memory: StrictBool = True
-    model: StrictBool = False
     enabled: list[str] = Field(default_factory=lambda: list(TOOLS))
     timeout: int = Field(default=30, ge=1, le=90)
 
@@ -42,7 +41,6 @@ class Question(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     conversation: UUID
     memory: bool | None = None
-    model: bool | None = None
     enabled: list[str] | None = None
 
 
@@ -191,10 +189,9 @@ async def ask(body: Question, owner=Depends(identity)):
         raise HTTPException(409, "Finish the active turn first.")
     prefs = preferences()
     selected = body.enabled if body.enabled is not None else prefs.enabled
-    body.model = prefs.model if body.model is None else body.model
     body.memory = prefs.memory if body.memory is None else body.memory
     memory = session.Session(owner, str(body.conversation), path=session.DB) if body.memory else None
-    agent = Agent(session=memory, timeout=prefs.timeout, provider=PlannerMeter() if body.model else None,
+    agent = Agent(session=memory, timeout=prefs.timeout, provider=PlannerMeter(),
                   tools={k:v for k,v in TOOLS.items() if k in selected})
     agent.circuits = circuits
     turn = Turn(str(body.conversation),agent,workflow(agent),{"configurable":{"thread_id":uuid4().hex}})

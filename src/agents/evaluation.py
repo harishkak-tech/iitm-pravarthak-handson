@@ -1,4 +1,4 @@
-﻿"""Paired M2/M3 policy evaluation. No automatic consent for external actions."""
+"""Paired M2/M3 policy evaluation. No automatic consent for external actions."""
 import asyncio
 import hashlib
 from time import perf_counter
@@ -16,8 +16,8 @@ from .workflow import run_graph
 DEFAULT = ROOT / "docs/goldenset/golden_set_official_policy_400_v2.jsonl"
 
 
-async def measure(entry, arm, model, judge, enabled):
-    meter = PlannerMeter() if model and arm == "M3" else None
+async def measure(entry, arm, judge, enabled):
+    meter = PlannerMeter() if arm == "M3" else None
     agent = Agent(provider=meter, tools={k:v for k,v in TOOLS.items() if k in enabled})
     start = perf_counter()
     if arm == "M2":
@@ -56,7 +56,7 @@ async def measure(entry, arm, model, judge, enabled):
     return row
 
 
-async def compare(path=DEFAULT, limit=5, model=False, enabled=None, progress=None):
+async def compare(path=DEFAULT, limit=5, enabled=None, progress=None):
     settings = load_settings()
     config = judge_config(settings)
     config.pop("tool")
@@ -67,12 +67,12 @@ async def compare(path=DEFAULT, limit=5, model=False, enabled=None, progress=Non
         raise ValueError("Invalid batch size")
     report = dict(dataset=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                   model=settings.rag.generation.model, judge=config["model"],
-                  planner="model" if model else "rules", rows=[], summary={})
+                  planner="model", rows=[], summary={})
     for index, entry in enumerate(entries[:limit]):
         for arm in (["M2","M3"] if index%2==0 else ["M3","M2"]):
             start = perf_counter()
             try:
-                row = await measure(entry, arm, model, config, TOOLS if enabled is None else enabled)
+                row = await measure(entry, arm, config, TOOLS if enabled is None else enabled)
             except Exception as exc:
                 row = dict(id=entry.id, arm=arm, error=type(exc).__name__, elapsed=perf_counter()-start,
                            calls=0, ok=0, passed=False, cost=None)

@@ -1,4 +1,4 @@
-﻿"""api/main.py â€” REFERENCE for Week 3 Lab Step 1.
+"""api/main.py â€” REFERENCE for Week 3 Lab Step 1.
 
 The completed version. Wraps the local RAG pipeline behind a stable HTTP
 contract (Question/Answer with field names question/content) while delegating
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -132,6 +132,47 @@ async def ask_batched(q: BatchQuestions) -> BatchResponse:
     return BatchResponse(answers=answers)
 
 
+class ChatTurn(BaseModel):
+    question: str = Field(max_length=1000)
+    answer: str = Field(max_length=1200)
+
+
+class ChatQuestion(Question):
+    history: list[ChatTurn] = Field(default_factory=list, max_length=10)
+
+
+@app.post("/chat", response_model=SingleAnswer)
+async def chat(q: ChatQuestion) -> SingleAnswer:
+    """Resolve follow-ups against recent dialogue. Only the corpus can supply evidence."""
+    from src.agents.dynamic import PlannerMeter, validate
+    from src.agents.injection_defence import safe
+    from src.agents.session import PRIVATE
+
+    if not q.history:
+        return await ask_single_rag(q)
+    if not safe(q.question) or PRIVATE.search(q.question):
+        raise HTTPException(400, "Please rephrase without private details or links.")
+    history = []
+    for turn in q.history:
+        if safe(turn.question) and not PRIVATE.search(turn.question):
+            answer = turn.answer if safe(turn.answer) and not PRIVATE.search(turn.answer) else ""
+            history.append([turn.question, answer])
+    meter = PlannerMeter()
+    try:
+        raw = await meter({"question": q.question, "history": history[-5:],
+                           "enabled_tools": ["policy"]})
+        steps = validate(raw, q.question, {})
+        if len(steps) != 1 or steps[0].tool != "policy":
+            raise ValueError("Expected one policy question")
+        query = Question(question=steps[0].args["query"])
+    except Exception as exc:
+        raise HTTPException(503, "Could not resolve this follow-up. Retry or start a new chat.") from exc
+    result = await ask_single_rag(query)
+    result.question = q.question
+    result.cost_usd += meter.cost or 0
+    return result
+
+
 @app.post("/ask_rag", response_model=SingleAnswer)
 async def ask_single_rag(q: Question) -> SingleAnswer:
     """Answer one question and include retrieved evidence for inspection."""
@@ -221,6 +262,7 @@ app.include_router(agent_router)
 app.include_router(agent_router, prefix="/api")
 for route, endpoint, methods in [
     ("/health", health, ["GET"]),
+    ("/chat", chat, ["POST"]),
     ("/ask_rag", ask_single_rag, ["POST"]),
     ("/ask_batched", ask_batched, ["POST"]),
     ("/ask", ask, ["POST"]),

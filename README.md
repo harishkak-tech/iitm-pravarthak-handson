@@ -149,8 +149,7 @@ python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open `http://localhost:8000` (production) or `http://localhost:5173` (development).
-The public page contains the application name,
-question form and answer. Use **Admin login** in the top-right corner to sign in
+Public policy chat retains the last ten turns in browser session storage for 30 minutes of inactivity. New chat clears the transcript. Follow-ups use up to five recent exchanges for OpenAI query rewriting and retrieve fresh corpus evidence through /api/chat. The original /ask_rag endpoint remains single-turn. External tools and approvals stay in Admin Agent chat. Use **Admin login** in the top-right corner to sign in
 as `admin` with the configured password. The admin dashboard contains golden-run
 settings, score history, failed answers, judge reasoning and answer diagnostics.
 Use **Refresh results** after a golden run finishes. Browsing saved evaluations

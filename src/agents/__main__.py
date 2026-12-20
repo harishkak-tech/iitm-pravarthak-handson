@@ -26,13 +26,12 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("question", nargs="?", help="Omit for a local interactive session")
     parser.add_argument("--raw", action="store_true", help="Use the Python loop")
-    parser.add_argument("--planner", choices=["rules", "model"], default="rules")
     parser.add_argument("--session", help="Resume a named local session")
     parser.add_argument("--no-memory", action="store_true")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     session = None if args.no_memory else Session(getpass.getuser(), args.session)
-    agent = Agent(session=session, provider=propose if args.planner == "model" else None)
+    agent = Agent(session=session, provider=propose)
     if session:
         print("Session:", session.id)
     while True:

@@ -6,6 +6,7 @@ import './styles.css';
 import { goldenPreset, goldenSets } from './goldenSets.js';
 import { retrievalSummary } from './runHistory.js';
 import './runHistory.css';
+import {appendTurn, chatCommand, readChat, recentContext, saveChat} from './chat.js';
 import AgentPanel from './AgentPanel.jsx';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
@@ -17,16 +18,38 @@ function App() {
   const [answer, setAnswer] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [chat, setChat] = useState(() => readChat());
+  const [sending, setSending] = useState('');
+  const log = React.useRef(null);
+  function resetChat() {
+    const empty = {turns: [], expires: 0};
+    saveChat(empty);
+    setChat(empty);
+    setAnswer(null); setQuestion(''); setError('');
+  }
+  useEffect(() => {
+    saveChat(chat);
+    if (!chat.expires || busy) return;
+    const timer = setTimeout(resetChat, Math.max(0, chat.expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [chat, busy]);
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [chat, sending, login]);
   async function ask(event) {
     event.preventDefault();
     if (!question.trim() || busy) return;
-    setBusy(true); setError(''); setAnswer(null);
+    const text = question.trim();
+    if (chatCommand(text)) return resetChat();
+    const turns = chat.expires > Date.now() ? chat.turns : [];
+    setBusy(true); setError(''); setSending(text); setQuestion('');
     try {
-      const data = await request('/ask_rag', { method: 'POST', body: { question: question.trim() }, signal: AbortSignal.timeout(180000) });
+      const data = await request('/chat', { method: 'POST', body: { question: text, history: recentContext(turns) }, signal: AbortSignal.timeout(180000) });
       if (typeof data.content !== 'string') throw new Error('The assistant returned an incomplete response. Please try again.');
       setAnswer(data);
-    } catch (err) { setError(err.name === 'TimeoutError' ? 'The assistant timed out. Please try again.' : err.message); }
-    finally { setBusy(false); }
+      setChat(appendTurn(turns, text, publicAnswer(data)));
+    } catch (err) { setQuestion(text); setError(err.name === 'TimeoutError' ? 'The assistant timed out. Please try again.' : err.message); }
+    finally { setSending(''); setBusy(false); }
   }
   async function logout() {
     try { await request('/admin/logout', { token, method: 'POST' }); }
@@ -39,11 +62,26 @@ function App() {
     <main>
       {login && !token && <Login onSuccess={value => { setToken(value); setLogin(false); }} />}
       {!login && <><section className="intro"><p className="eyebrow">YOUR KNOWLEDGE, WITH CLARITY</p><h1>What would you like<br />to understand?</h1><p>Explore public policies and services through answers grounded in our document collection.</p></section>
-        <section className="card"><form onSubmit={ask}><label htmlFor="question">Ask a question</label><textarea id="question" placeholder="Who is eligible for PM-KISAN?" value={question} onChange={e => setQuestion(e.target.value)} required maxLength={10000} />
-          <div className="form-footer"><span>Answers based on the available corpus</span><button disabled={busy || !question.trim()}>{busy ? 'Preparing answer…' : 'Ask assistant ↗'}</button></div></form>
+        <section className="card publicChat">
+          <div className="section-title"><h2>Policy chat</h2>
+            <button className="quiet" disabled={busy || !chat.turns.length} onClick={resetChat}>New chat</button>
+          </div>
+          <div ref={log} className="dialogue" role="log" aria-label="Conversation history">
+            {chat.turns.map(({question, answer}, index) => <article key={index}>
+              <p className="userTurn">{question}</p>
+              <div className="assistantTurn"><p className="eyebrow">ASSISTANT</p><Markdown>{answer}</Markdown></div>
+            </article>)}
+            {sending && <><p className="userTurn">{sending}</p><p role="status">Searching the collection...</p></>}
+          </div>
           {error && <p className="error" role="alert">{error}</p>}
-          <div aria-live="polite" aria-busy={busy}>{busy && <p className="loading">Searching the collection and preparing your answer…</p>}
-            {answer && <article className="answer"><p className="eyebrow">ANSWER</p><Markdown>{publicAnswer(answer)}</Markdown></article>}</div>
+          <form onSubmit={ask}>
+            <label htmlFor="question">{chat.turns.length ? 'Ask a follow-up' : 'Ask a question'}</label>
+            <textarea id="question" placeholder={chat.turns.length ? 'What documents do I need?' : 'Who is eligible for PM-KISAN?'}
+              disabled={busy} value={question} onChange={e => setQuestion(e.target.value)} required maxLength={10000} />
+            <div className="form-footer"><span>Type "clear history" to start over. This tab keeps 10 turns for 30 minutes of inactivity.
+              Recent turns go to OpenAI for follow-ups. Avoid private details.</span>
+              <button disabled={busy || !question.trim()}>{busy ? 'Preparing answer...' : 'Send'}</button></div>
+          </form>
         </section></>}
       {token && <Admin token={token} answer={answer} onExpired={() => { setToken(null); setLogin(true); }} />}
     </main><footer>Knowledge Assistant · Built around your document collection</footer>
@@ -68,6 +106,7 @@ function Login({ onSuccess }) {
 }
 
 function Admin({ token, answer, onExpired }) {
+  const activeChat = React.useRef(null);
   const [tab, setTab] = useState('Settings and runs');
   const [record, setRecord] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -120,7 +159,7 @@ function Admin({ token, answer, onExpired }) {
   const activeJob = jobs.some(job => ['queued', 'running'].includes(job.status));
   return <section className="admin"><div className="section-title"><div><p className="eyebrow">ADMINISTRATION</p><h2>Workspace</h2></div><button className="quiet" onClick={() => refresh()}>Refresh results</button></div>
     <nav aria-label="Admin sections">{['Settings and runs', 'Agent chat', 'Golden evaluations', 'Pipeline runs', 'Answer diagnostics'].map(name => <button key={name} aria-pressed={tab === name} className={tab === name ? 'selected' : 'quiet'} onClick={() => setTab(name)}>{name}</button>)}</nav>
-    {tab === 'Agent chat' && <AgentPanel token={token} onExpired={onExpired} />}
+    {tab === 'Agent chat' && <AgentPanel activeChat={activeChat} token={token} onExpired={onExpired} />}
     {error && <p role="alert" className="error">{error}</p>}{message && <p role="status" className="success">{message}</p>}
     {tab === 'Settings and runs' && <div className="card"><h3>Saved application settings</h3>{record ? <>
       <p>Revision {record.revision} · Updated by {record.updated_by}. New questions use saved settings.</p>

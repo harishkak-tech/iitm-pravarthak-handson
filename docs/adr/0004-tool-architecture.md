@@ -12,7 +12,7 @@ A top-k query can omit schemes. A text match can also suggest eligibility that t
 
 ## Execution and review
 
-A rule-based router provides repeatable plans and predictable costs. It handles fewer phrasings than model-based routing. A raw Python loop demonstrates bounded execution. LangGraph adds visible state transitions, interruption and resumption. Both share validation, one tool registry and error handling. A failed step stops subsequent work. The console presents results separately so that search titles cannot silently override policy evidence.
+We rejected keyword routing because it required maintaining phrase lists for each tool and handled unfamiliar wording poorly. A raw Python loop demonstrates bounded execution. LangGraph adds visible state transitions, interruption and resumption. Both share validation, one tool registry and error handling. A failed step stops subsequent work. The console presents results separately so that search titles cannot silently override policy evidence.
 
 A plan contains at most five steps. Transient transport errors, timeouts, rate limits and server errors can trigger two retries for read-only tools. Three consecutive exhausted invocations open the circuit for 30 seconds. One trial tests recovery. Timeouts bound the coroutine wait, not work already running in another thread. Production use would need provider-specific budgets and persistent telemetry.
 
@@ -22,7 +22,7 @@ External lookups and route confidence below 0.7 require explicit local review. C
 
 The console now uses a 30-minute SQLite session with a ten-turn history and a compact structured summary. This replaces acronym-only memory. Session keys combine local username and session ID. A new scheme resets calculation parameters. Stateless mode and explicit clearing are available. Local plaintext storage is suitable only for fictional demonstrations.
 
-An optional OpenAI planner proposes structured steps using the latest message and bounded session context. Local code validates tool names, schemas, confidence, external intent and calculation inputs. Invalid plans fall back to rules. This improves flexibility but introduces provider exposure, latency and additional cost, so model planning requires explicit selection. No tool output can directly dispatch another tool.
+The OpenAI planner proposes structured steps using the latest message and bounded session context. Local code validates tool names, schemas, confidence, external intent and calculation inputs. A failed request or invalid plan stops the turn before any tool runs. This keeps live routing consistent at the cost of provider dependency, latency and paid requests. Offline regression checks replay fixed tool calls to isolate validation, approvals and execution. No tool output can directly dispatch another tool.
 
 Input screening precedes planning. Retrieved policy chunks pass a guard before prompt construction and the guarded path skips answer reuse. Existing prompt delimiters and citation checks separate evidence from instructions. Retrieved content cannot alter the execution plan. Tool results are screened before display. Pattern filters can miss obfuscation and reject legitimate documents containing contact details. Do not treat them as an authorization system.
 

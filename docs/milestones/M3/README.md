@@ -18,18 +18,19 @@ The first command installs LangGraph along with the application dependencies. Bu
 
 Build the React client with `npm run build` inside frontend. From the repository root start `python -m uvicorn api.main:app --host 127.0.0.1 --port 8000` with a single worker. Sign in with an existing administrator account and open **Workspace ? Agent chat**.
 
-- **Conversation** lets you start, switch or delete chats. Try ?My project cost is 10 lakh?, ?Rate is 15%?, then ?Calculate my subsidy?. The tools panel shows key presence only. Planner, memory and tool switches apply to requests from this panel and reset on remount. They are preferences, not server-wide permissions.
+- **Conversation** lets you start, switch or delete chats. Try ?My project cost is 10 lakh?, ?Rate is 15%?, then ?Calculate my subsidy?. The tools panel shows key presence only. Memory and tool switches apply to requests from this panel and reset on remount. They are preferences, not server-wide permissions.
+- Type `clear history` or `/clear` as a standalone message to remove the active conversation and its context. Type `new chat` or `/new` to open an empty conversation. Admin conversations remain separately selectable until deleted or expired. Public chat keeps one transcript per tab, so starting a new conversation replaces it. These controls bypass model calls and leave evaluation metrics unchanged.
 - **Review** shows exact arguments before external calls or uncertain routing. Approve or reject one step at a time. The operator who starts a request can also approve it. Each ticket expires in five minutes and is consumed once. Refresh after an expired request. One active turn per login is supported. Restarting the API drops pending approvals.
 - **Run metrics** summarizes up to 100 turns for this login. Use ?Review this response? before moving to the next question to label success, grounding, unsupported claims and retrieval hits. Each rate excludes its own unrated rows. Execution time omits approval waiting. Cost stays unavailable if any model planner or unpriced tool call prevents a full estimate. A recorded escalation is a stopped workflow, not a ticket sent to a specialist. Offline evaluation runs ten independent checks against the local catalogue.
 - **Scheme catalogue** filters names, levels and evidence. Rebuild replaces the default SQLite snapshot from the configured corpus. Keep other ingestion jobs idle while rebuilding.
 
-Routes are under `/admin/agent` and `/api/admin/agent`. They require an admin bearer token. GET the root for history, settings indicators and metrics. POST /ask with question, conversation UUID, memory, model and enabled tool names. POST /review/{ticket} with a boolean approve. GET or DELETE /sessions/{uuid}, PUT /runs/{uuid} for ratings, POST /evaluate for offline checks and GET or POST /catalogue for inspection or rebuild.
+Routes are under `/admin/agent` and `/api/admin/agent`. They require an admin bearer token. GET the root for history, settings indicators and metrics. POST /ask with question, conversation UUID, memory and enabled tool names. POST /review/{ticket} with a boolean approve. GET or DELETE /sessions/{uuid}, PUT /runs/{uuid} for ratings, POST /evaluate for offline checks and GET or POST /catalogue for inspection or rebuild.
 
 Browser conversations are scoped to the login token and stored in the local session database. A fresh login cannot resume earlier chats. Inactive messages expire after 30 minutes and are removed on session access. Run records have no prompt text and are pruned on dashboard access after eight hours. Use only fictional data. The browser shows the completed plan or pending approval, while the CLI streams step events.
 
 ## Conversation and model planning
 
-Run `python -m src.agents --planner model --session demo` for a named conversation. The model option uses OPENAI_API_KEY and M3_PLANNER_MODEL (default gpt-4o-mini) and may incur charges. It sends the current request, structured summary and recent history to OpenAI before reviewing proposed tool calls. Use fictional inputs only. Process variables take precedence over the project .env file. Rules remain the default and the fallback if a model request or validation fails. Both raw and graph execution use the same planner.
+Run `python -m src.agents --session demo` for a named conversation. The planner uses OPENAI_API_KEY and M3_PLANNER_MODEL (default gpt-4o-mini) and may incur charges. It sends the current request, structured summary and recent history to OpenAI before reviewing proposed tool calls. Use fictional inputs only. Process variables take precedence over the project .env file. OpenAI selects tools in Agent Chat, the CLI and live M3 evaluation. Missing credentials, provider errors and invalid plans stop execution. The offline checks use a deterministic fixture and do not measure LLM routing accuracy. Both raw and graph execution use the same planner.
 
 Try ?My project cost is 10 lakh?, ?Rate is 15%? and ?Calculate my subsidy? as separate turns. Changing scheme resets the profile. Geography or beneficiary corrections discard the previous rate. Reconfirm the applicable rate before calculating. Structured extraction handles common English patterns and is not a general eligibility engine.
 
@@ -52,7 +53,7 @@ Try ?My project cost is 10 lakh?, ?Rate is 15%? and ?Calculate my subsidy? as se
 | Latest PMEGP notification | Shows the Tavily search arguments before sending. Only HTTPS results on gov.in or nic.in subdomains are shown. |
 | Nearest post office 600001 | Shows the Google Places request before sending. Results are text matches, not a distance ranking or proof of authorization. |
 
-Use semicolons for independent steps. The planner accepts up to five. It does not derive a rate from policy wording or automatically turn search results into actions. Type yes to approve a displayed request. Refusal or EOF stops the remaining plan. A local operator controls this demonstration. There is no authenticated remote reviewer or durable approval queue. Use /clear to drop the remembered identifier and /quit to exit.
+Describe independent steps in natural language. The planner accepts up to five. It does not derive a rate from policy wording or automatically turn search results into actions. Type yes to approve a displayed request. Refusal or EOF stops the remaining plan. A local operator controls this demonstration. There is no authenticated remote reviewer or durable approval queue. Use /clear to drop the remembered identifier and /quit to exit.
 
 For external tools, supply TAVILY_API_KEY and GOOGLE_PLACES_API_KEY via the process environment. Consult the [Tavily search contract](https://docs.tavily.com/documentation/api-reference/endpoint/search) and [Google Places Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search). External requests may incur fees. An ordinary policy question uses the existing application configuration and may call a paid model. Keep identifiers and private facts out of prompts. PIN input is manual. No GPS tracking occurs.
 
@@ -67,14 +68,14 @@ For each candidate, verify the administering authority, exact scheme, direct ver
 | Local notebooks reviewed | Applied pattern |
 |---|---|
 | W12 notebooks 1–2 | Trace plan and execution events, retain raw measurement rows |
-| W13 notebooks 1–2 | Typed tool boundary and deterministic selection tests |
+| W13 notebooks 1–2 | Typed tool boundary and fixed tool-call tests |
 | W14 notebooks 1–2 | Raw Python execution loop, transient versus permanent errors and circuit breaker |
 | W15 notebook 2 | Scoped memory with expiry and explicit clearing |
 | W16 notebook 2 | Typed StateGraph, conditional routing and deterministic guardrails |
 | W17 notebooks 1–2 | Plan and execute steps, stream updates, interrupt and resume with an in-memory checkpoint |
 | W18 notebooks 1–2 | Screen prompts, retrieved context, tool parameters and output |
 
-The weekly notebooks remain unchanged. The implementation extends the deterministic router pattern with opt-in structured model planning. Worker agents and corpus partitioning are outside this milestone.
+The weekly notebooks remain unchanged. OpenAI is the sole tool planner. Offline checks replay fixed responses without selecting tools. Worker agents and corpus partitioning are outside this milestone.
 
 ## Verification
 

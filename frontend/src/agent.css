@@ -16,3 +16,10 @@
 .agent small{color:#476257}
 .agent aside{border-left:3px solid #77a693;padding-left:15px}
 .agent textarea{min-height:92px}
+
+.publicChat .dialogue{max-height:55vh;overflow:auto;overflow-wrap:anywhere}
+.publicChat .userTurn{white-space:pre-wrap;width:fit-content;max-width:85%;margin:18px 8px 12px auto;background:#e4efe7;padding:12px 16px;border-radius:15px 15px 2px 15px}
+.publicChat .assistantTurn{padding:4px 12px 12px 0;line-height:1.6;border-bottom:1px solid #dae2db}
+.publicChat form{margin-top:18px}
+.publicChat .form-footer span{max-width:65ch}
+.publicChat .form-footer button{flex-shrink:0}

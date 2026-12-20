@@ -9,7 +9,7 @@ import httpx
 from .hitl import approval
 from .injection_defence import safe, UnsafeEvidence
 from .planner import Step
-from .dynamic import prepare_turn
+from .dynamic import PlanningError, prepare_turn, propose
 from .tools import TOOLS, Result
 
 
@@ -33,7 +33,7 @@ class Circuit:
 
 
 class Agent:
-    def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=None):
+    def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=propose):
         self.trace = []
         self.attempts = 0
         self.session, self.provider = session, provider
@@ -45,12 +45,15 @@ class Agent:
     async def prepare(self, state):
         self.trace.clear()
         try:
-            steps, context, planner, response = await prepare_turn(state["question"], self.session, self.provider)
+            steps, context, planner, response = await prepare_turn(state["question"], self.session, self.provider, self.tools)
             if any(step.tool not in self.tools for step in steps):
                 raise ValueError("A required tool is disabled. Check the agent settings.")
             if response:
                 return {"steps": [], "results": [], "status": "clarify" if planner == "clarify" else "completed",
                         "answer": response, "context": context, "planner": planner}
+        except PlanningError as exc:
+            return {"steps": [], "results": [], "status": "blocked", "planner": "model",
+                    "answer": str(exc)}
         except ValueError as exc:
             message = str(exc) if type(exc) is ValueError else "Invalid tool parameters."
             return {"steps": [], "results": [], "status": "blocked", "answer": message}

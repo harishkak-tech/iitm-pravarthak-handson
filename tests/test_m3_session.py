@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 
 from src.agents.agent_loop import Agent
 from src.agents.session import Session, context_payload, fields
@@ -36,7 +36,11 @@ def test_correction_and_scheme_switch():
 
 def test_graph_and_raw_share_context(tmp_path):
     s = Session("a", path=tmp_path/"test.db")
-    agent = Agent(session=s)
+    async def model(payload):
+        summary = payload["summary"]
+        return [{"tool": "calculate_benefit", "args": {"amount": summary["amount"],
+                 "percent": summary["percent"]}, "confidence": 1}]
+    agent = Agent(session=s, provider=model)
     asyncio.run(agent.run("My project cost is 10 lakh"))
     assert asyncio.run(run_graph("Calculate my subsidy", agent))["status"] == "clarify"
     asyncio.run(run_graph("Rate is 15%", agent))
@@ -49,7 +53,7 @@ def test_planner_cannot_override_amount_or_approval():
     async def bad(payload):
         return [{"tool": "calculate_benefit", "args": {"amount": "900", "percent": "10"}, "confidence": 1}]
     state = asyncio.run(run_graph("10% of 100", Agent(provider=bad)))
-    assert state["planner"] == "fallback" and "10.00" in state["answer"]
+    assert state["status"] == "blocked" and not state["results"]
 
     async def external(payload):
         return [{"tool": "search_government_web", "args": {"query": "PMEGP notices"}, "confidence": 1}]
