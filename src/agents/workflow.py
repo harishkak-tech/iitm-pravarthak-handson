@@ -34,7 +34,8 @@ def workflow(agent):
 
 async def run_graph(question, agent=None, approve=lambda request: False, emit=lambda event: None):
     # Isolate checkpoints per turn. No client-controlled thread IDs or replay API.
-    graph = workflow(agent or Agent())
+    agent = agent or Agent()
+    graph = workflow(agent)
     config = {"configurable": {"thread_id": uuid4().hex}, "recursion_limit": 30}
     payload = {"question": question}
     for _ in range(6):
@@ -43,11 +44,11 @@ async def run_graph(question, agent=None, approve=lambda request: False, emit=la
             if "__interrupt__" in update:
                 pending = update["__interrupt__"][0].value
             if "input_guard_and_plan" in update:
-                emit({"plan": [s.tool for s in update["input_guard_and_plan"]["steps"]]})
+                emit({"planner": update["input_guard_and_plan"].get("planner", "blocked"), "plan": [s.tool for s in update["input_guard_and_plan"]["steps"]]})
             if "execute" in update:
                 item = update["execute"]["results"][-1]
                 emit({"step": len(update["execute"]["results"]), "outcome": item.error or "ok"})
         if pending is None:
-            return (await graph.aget_state(config)).values
+            return agent.record((await graph.aget_state(config)).values)
         payload = Command(resume=approve(pending) is True)
     raise RuntimeError("Approval limit exceeded")

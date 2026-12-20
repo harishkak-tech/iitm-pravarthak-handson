@@ -14,6 +14,17 @@ See [automatic scheme extraction](scheme-metadata.md) for the three hierarchy le
 
 The first command installs LangGraph along with the application dependencies. Building the catalogue indexes the configured corpus, normally docs/searchable_pdfs/official_policy_pdfs. It needs no model or API key. Rebuild when the PDFs or [tag register](../../../data/m3_schemes.tsv) change. The database is generated locally. Build failure leaves the last published file intact. The build skips seed rows when their page anchor is absent. Page matches cannot establish eligibility.
 
+## Conversation and model planning
+
+Run `python -m src.agents --planner model --session demo` for a named conversation. The model option uses OPENAI_API_KEY and M3_PLANNER_MODEL (default gpt-4o-mini) and may incur charges. It sends the current request, structured summary and recent history to OpenAI before reviewing proposed tool calls. Use fictional inputs only. Process variables take precedence over the project .env file. Rules remain the default and the fallback if a model request or validation fails. Both raw and graph execution use the same planner.
+
+Try ?My project cost is 10 lakh?, ?Rate is 15%? and ?Calculate my subsidy? as separate turns. Changing scheme resets the profile. Geography or beneficiary corrections discard the previous rate. Reconfirm the applicable rate before calculating. Structured extraction handles common English patterns and is not a general eligibility engine.
+
+- /context and /history display the summary and recent turns. /clear deletes this session. /quit exits without deleting unexpired history.
+- Reuse --session demo to resume, choose a new name to start fresh, or pass --no-memory for stateless mode. An unnamed session gets a random ID.
+- The local SQLite database data/agent_sessions.db stores up to ten turns and a structured summary per OS username and session. Answers are truncated to 800 characters. The planner receives a bounded history (2,000 serialized bytes including the summary). Expired sessions are purged on the next session read after 30 minutes of inactivity.
+- The local username is a namespace, not authenticated application access. The database is plaintext. Input checks are best effort. Do not enter private or sensitive information. Only completed turns and clarification requests are saved. Approval decisions are never reused.
+
 ## Try these tasks
 
 | Input | What happens |
@@ -50,7 +61,7 @@ For each candidate, verify the administering authority, exact scheme, direct ver
 | W17 notebooks 1–2 | Plan and execute steps, stream updates, interrupt and resume with an in-memory checkpoint |
 | W18 notebooks 1–2 | Screen prompts, retrieved context, tool parameters and output |
 
-The weekly notebooks remain unchanged. The implementation uses their deterministic router pattern. Worker agents and corpus partitioning are outside this milestone.
+The weekly notebooks remain unchanged. The implementation extends the deterministic router pattern with opt-in structured model planning. Worker agents and corpus partitioning are outside this milestone.
 
 ## Verification
 

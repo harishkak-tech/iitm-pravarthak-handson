@@ -20,7 +20,9 @@ External lookups and route confidence below 0.7 require explicit local review. C
 
 ## Memory and security
 
-A local session remembers a recognized scheme acronym for 15 minutes after a successful mention. Full transcript persistence was rejected because it exposes unnecessary personal details. Stateless operation loses short follow-ups. The console clears memory on request or exit.
+The console now uses a 30-minute SQLite session with a ten-turn history and a compact structured summary. This replaces acronym-only memory. Session keys combine local username and session ID. A new scheme resets calculation parameters. Stateless mode and explicit clearing are available. Local plaintext storage is suitable only for fictional demonstrations.
+
+An optional OpenAI planner proposes structured steps using the latest message and bounded session context. Local code validates tool names, schemas, confidence, external intent and calculation inputs. Invalid plans fall back to rules. This improves flexibility but introduces provider exposure, latency and additional cost, so model planning requires explicit selection. No tool output can directly dispatch another tool.
 
 Input screening precedes planning. Retrieved policy chunks pass a guard before prompt construction and the guarded path skips answer reuse. Existing prompt delimiters and citation checks separate evidence from instructions. Retrieved content cannot alter the execution plan. Tool results are screened before display. Pattern filters can miss obfuscation and reject legitimate documents containing contact details. Do not treat them as an authorization system.
 

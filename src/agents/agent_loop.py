@@ -8,11 +8,14 @@ import httpx
 
 from .hitl import approval
 from .injection_defence import safe, UnsafeEvidence
-from .planner import Step, plan
+from .planner import Step
+from .dynamic import prepare_turn
 from .tools import TOOLS, Result
 
 
 class State(TypedDict, total=False):
+    context: dict
+    planner: str
     question: str
     steps: list[Step]
     results: list[Result]
@@ -30,20 +33,23 @@ class Circuit:
 
 
 class Agent:
-    def __init__(self, tools=None, timeout=30, clock=time.monotonic):
+    def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=None):
+        self.session, self.provider = session, provider
         self.tools = tools if tools is not None else TOOLS
         self.timeout = timeout
         self.clock = clock
         self.circuits = {name: Circuit() for name in self.tools}
 
-    @staticmethod
-    def prepare(state):
+    async def prepare(self, state):
         try:
-            steps = plan(state["question"])
+            steps, context, planner, response = await prepare_turn(state["question"], self.session, self.provider)
+            if response:
+                return {"steps": [], "results": [], "status": "clarify" if planner == "clarify" else "completed",
+                        "answer": response, "context": context, "planner": planner}
         except ValueError as exc:
             message = str(exc) if type(exc) is ValueError else "Invalid tool parameters."
             return {"steps": [], "results": [], "status": "blocked", "answer": message}
-        return {"steps": steps, "results": [], "status": "running"}
+        return {"context": context, "planner": planner, "steps": steps, "results": [], "status": "running"}
 
     def review(self, state):
         step = state["steps"][len(state["results"])]
@@ -97,7 +103,7 @@ class Agent:
 
     @staticmethod
     def finish(state):
-        if state["status"] == "blocked":
+        if not state["steps"]:
             return {"answer": state["answer"]}
         parts = []
         for step, result in zip(state["steps"], state["results"]):
@@ -110,7 +116,7 @@ class Agent:
 
     async def run(self, question, approve=lambda request: False):
         state = State(question=question)
-        state.update(self.prepare(state))
+        state.update(await self.prepare(state))
         for _ in state["steps"]:
             request = self.review(state)["approval"]
             state["allowed"] = request is None or approve(request) is True
@@ -118,6 +124,14 @@ class Agent:
             if state["status"] != "running":
                 break
         state.update(self.finish(state))
+        return self.record(state)
+
+    def record(self, state):
+        if self.session and state["status"] in ("completed", "clarify"):
+            context = state["context"]
+            if state["steps"]:
+                context["intent"] = state["steps"][-1].tool
+            self.session.save(state["question"], state["answer"], context)
         return state
 
 
