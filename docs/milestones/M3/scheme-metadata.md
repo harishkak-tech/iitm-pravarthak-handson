@@ -35,6 +35,32 @@ The extractor collects proposals across each PDF before resolving scheme names a
 
 For quotation matching, the extractor tolerates case differences, whitespace and common typographic dashes and quotation marks. It stores the actual indexed passage. If the cited page fails, a quote of at least 24 characters can be relocated when it matches exactly one page after normalization. Paraphrases, unsupported names and ambiguous page matches still require review. The metadata rebuild summary compares proposals before and after the rebuild. A cleared proposal may have been resolved or dropped, so inspect published records separately.
 
+## Passage-ID pilot
+
+Both extraction and vector ingestion accept the environment setting `M3_EVIDENCE_MODE=passages`. The default remains `quotes`. Page-level re-extraction in Admin still uses quotes. Switching formats requires new paid calls because the response schema and cache key change. Use a separate database to protect the production cache and review history.
+
+Run from the repository root on the VM. The first command compares one batch per PDF in memory. The second example processes the entire configured corpus in a separate database and can be substantially more expensive.
+
+```bash
+python scripts/pilot_scheme_metadata.py --live
+M3_METADATA_MODE=llm M3_EVIDENCE_MODE=passages python scripts/extract_scheme_metadata.py --db data/passage-trial.db
+```
+
+The extractor splits normalized page text into overlapping slices of up to 480 characters. Each ID identifies a page and character offset within that document. Pydantic defines the response fields. The strict schema limits evidence IDs to the current batch. Python validates the IDs again, checks the name or a verified acronym, checks parent resolution and requires the immediate parent to appear in a component passage. The saved text comes directly from the indexed page. These checks do not prove a relationship is semantically correct.
+
+### Initial live comparison
+
+Six gpt-4o-mini calls used the same 23 PDF pages across both formats. See the [initial results](../../reviews/m3-passage-pilot.jsonl). Relationships count distinct source, umbrella and name combinations in scheme_evidence, including matches to existing rule-based entries. Review rows can exceed proposals because one proposal can cite several passages.
+
+| PDF and pages | Quotes accepted | Passage IDs accepted | Quote review rows | Passage review rows |
+|---|---:|---:|---:|---:|
+| PMFBY and RWBCIS 1-9 | 0 | 4 | 2 | 0 |
+| Jal Jeevan Mission 34-37 | 0 | 3 | 4 | 5 |
+| Defence Acquisition Procedure 1-10 | 1 | 2 | 2 | 7 |
+| Total | 1 | 9 | 8 | 12 |
+
+The pilot produced nine quote proposals and thirteen passage proposals. Eleven passage review rows lacked a matching scheme name and one contained an unknown ID. The batch-specific ID restriction, stricter component check and grouping of repeated failures were added after this comparison and tested offline. The numbers above describe the initial version. Before switching the default, rerun the comparison, check relationships manually and compare review workload on a larger representative sample.
+
 ## SQLite records
 
 | Object | Purpose |
@@ -43,6 +69,8 @@ For quotation matching, the extractor tolerates case differences, whitespace and
 | schemes | Legacy tags seeded only when a page anchor matches |
 | entities | Unique names across documents |
 | scheme_metadata | Source-specific primary, component and reference records with umbrella, immediate parent, evidence, page, extraction method, suggested tags and review flag |
+| scheme_passages | Verified passage IDs, page text excerpts and relationship keys |
+| passage_notes | Unsupported individual citations and informational mentions of an existing primary |
 | scheme_evidence | Distinct source passages and tags for verified LLM proposals, including repeated mentions |
 | primary_schemes | View of main subjects, including Acts, policies and schemes |
 | scheme_components | View of subordinate schemes, entitlements and programme components |

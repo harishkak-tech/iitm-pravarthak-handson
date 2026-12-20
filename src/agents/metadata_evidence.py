@@ -68,11 +68,16 @@ class DocumentEvidence:
     def resolve(self, name):
         return self.names.get(key(name), name)
 
-    def recover(self, item):
+    def recover(self, item, *, pinned=False):
         name = self.resolve(item.name)
         if key(item.name) in self.ambiguous:
             return None
         quote = normalize(item.evidence).translate(_PRINT)
+        if pinned:
+            # Keep each ID on its original page.
+            if item.evidence in self.pages.get(item.page, "") and self.identifies(item.evidence, name):
+                return item
+            return None
         # Do not accept a partial word, an edited amount, or a paraphrase.
         pattern = re.compile((r"(?<!\w)" if quote[0].isalnum() else "") +
                              re.escape(quote) + (r"(?!\w)" if quote[-1].isalnum() else ""), re.I)
@@ -88,6 +93,11 @@ class DocumentEvidence:
                 return None
             (number, match), = hits
         evidence = self.pages[number][match.start():match.end()]
+        if self.identifies(evidence, name):
+            return item.model_copy(update={"page": number, "evidence": evidence})
+        return None
+
+    def identifies(self, evidence, name):
         for term in [name, *(a for a, _, _ in self.aliases.get(name, {}).values())]:
             if term.isupper() and " " not in term:
                 # Short acronyms like IT must not match an ordinary word.
@@ -95,5 +105,5 @@ class DocumentEvidence:
             else:
                 found = mentions(evidence, term)
             if found:
-                return item.model_copy(update={"page": number, "evidence": evidence})
-        return None
+                return True
+        return False

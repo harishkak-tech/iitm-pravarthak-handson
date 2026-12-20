@@ -165,7 +165,7 @@ def main():
                                      else x for x in row])
         for level, count in db.execute("SELECT level,count(*) FROM scheme_metadata GROUP BY level"):
             print(f"{level}: {count}")
-        for table in ("metadata_batches", "scheme_aliases", "scheme_review"):
+        for table in ("metadata_batches", "scheme_aliases", "scheme_review", "scheme_passages", "passage_notes"):
             print(table, db.execute(f"SELECT count(*) FROM {table}").fetchone()[0])
         refresh = metadata_review.latest_refresh(db)
         if refresh:

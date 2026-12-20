@@ -217,3 +217,48 @@ def test_recovery_rejects_ambiguous_or_unsupported_evidence():
     repeated = DocumentEvidence(pages + [(3,quote)], [name], {})
     assert repeated.recover(item.model_copy(update={"page":1})) is None
     assert DocumentEvidence([(1,quote)], [name], {}).recover(item) is None
+
+def test_passage_extraction_and_cache_isolation(tmp_path, monkeypatch):
+    import json
+    from src.agents import metadata_llm as llm
+    monkeypatch.setenv("M3_METADATA_MODE", "llm")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    target = tmp_path / "passages.db"
+    with pymupdf.open() as doc:
+        for text in ["Primary scheme: Skills Plan", "Skills Plan offers Training Track to youth.",
+                     "Skills Plan offers Training Track to women.", "Unrelated page."]:
+            doc.new_page().insert_text((50,60), text)
+        doc.save(tmp_path / "skills.pdf")
+    calls = []
+
+    def respond(model, payload):
+        data = json.loads(payload)
+        calls.append(data)
+        if "pages" in data:
+            return '{"items":[]}'
+        ids = [p["id"] for p in data["passages"]]
+        schema = llm.response_format(ids)["json_schema"]["schema"]["properties"]["items"]["items"]
+        assert schema["properties"]["evidence_ids"]["items"]["enum"] == ids
+        assert "page" not in schema["properties"] and "evidence" not in schema["properties"]
+        common = dict(name="Training Track", level="component", umbrella="Skills Plan",
+                      parent="Skills Plan", tags=["youth","women"], aliases=[])
+        return json.dumps({"items":[
+            dict(common, evidence_ids=[ids[1],ids[2],ids[1],ids[3]]),
+            dict(common, name="Invented", evidence_ids=[ids[0],ids[3]]),
+            dict(common, name="Missing", evidence_ids=["P999-0"]),
+            dict(common, name="Skills Plan", level="reference", evidence_ids=[ids[0]])]})
+
+    monkeypatch.setattr(llm,"request_batch",respond)
+    for mode in ("quotes","passages","passages"):
+        monkeypatch.setenv("M3_EVIDENCE_MODE", mode)
+        build(tmp_path,target)
+    assert len(calls) == 2
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT name FROM scheme_components").fetchall() == [("Training Track",)]
+        assert db.execute("SELECT page,passage_id FROM scheme_passages ORDER BY page").fetchall() == [
+            (2,"P2-0"), (3,"P3-0")]
+        assert db.execute("SELECT count(*) FROM scheme_passages s JOIN pages p USING(source,page) WHERE instr(p.body,s.evidence)>0").fetchone() == (2,)
+        assert dict(db.execute("SELECT reason,count(*) FROM scheme_review GROUP BY reason")) == {
+            "unknown passage ID":1, "name absent from passage":1}
+        assert dict(db.execute("SELECT reason,count(*) FROM passage_notes GROUP BY reason")) == {
+            "name absent from passage":3,"existing primary mention":1}
