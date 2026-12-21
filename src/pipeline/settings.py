@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from src.agent_prompts import ASSESSMENT_SYSTEM_PROMPT, HYDE_SYSTEM_PROMPT, PLANNER_SYSTEM_PROMPT
 from src.judge_prompts import CITATION_RUBRIC, RUBRIC
 
 
@@ -98,7 +99,10 @@ class GenerationSettings(BaseModel):
         "Use definitions when they affect the answer, but only when supplied for the relevant "
         "policy. Keep application, approval, payment and actual receipt distinct. A heading, "
         "related topic or truncated sentence is not sufficient evidence for a missing rule. "
-        "Do not guess unclear OCR text, table columns, numbers or omitted qualifications.\n\n"
+        "Do not guess unclear OCR text, table columns, numbers or omitted qualifications. "
+        "For a list, verify every item and the requested count. A trailing numeral without "
+        "its text is incomplete. Never substitute a nearby example for a missing item. "
+        "For eligibility, check inclusion rules and exclusions before drawing a conclusion.\n\n"
         "For every policy claim, use an exact [chunk_id] shown in the context immediately "
         "after the sentence it supports. The cited text must support that specific claim; "
         "a valid identifier alone is not support. Never invent citations or use placeholders. "
@@ -238,7 +242,10 @@ class EvaluationSettings(BaseModel):
 
 
 class AgentSettings(BaseModel):
-    """Hard bounds for a single LangGraph turn."""
+    """Execution limits and model instructions for a single LangGraph turn."""
+    planner_system_prompt: str = Field(PLANNER_SYSTEM_PROMPT, pattern=r"\S")
+    assessment_system_prompt: str = Field(ASSESSMENT_SYSTEM_PROMPT, pattern=r"\S")
+    hyde_system_prompt: str = Field(HYDE_SYSTEM_PROMPT, pattern=r"\S")
     max_calls: int = Field(10, ge=1, le=20)
     max_rounds: int = Field(5, ge=1, le=10)
     max_top_k: int = Field(20, ge=1, le=40)

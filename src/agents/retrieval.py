@@ -90,7 +90,7 @@ async def dense_expansion(args, agent):
     try:
         # Leave time for ordinary retrieval if the optional draft times out.
         draft, cost = await asyncio.wait_for(
-            p.draft_hypothetical_query(args.query, rag_settings=rag, agentic=True),
+            p.draft_hypothetical_query(args.query, rag_settings=rag, system_prompt=agent.limits.hyde_system_prompt),
             timeout=min(10., agent.timeout / 2, agent.remaining() / 2))
         info["cost_usd"] = cost
         if not draft or draft == args.query:

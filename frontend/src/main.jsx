@@ -171,6 +171,7 @@ function Admin({ token, answer, onExpired }) {
       <p>Revision {record.revision} · Updated by {record.updated_by}. New questions use saved settings.</p>
       <button className="quiet" disabled={busy} onClick={() => refresh(true)}>Reload saved settings</button>
       <form onSubmit={event => { event.preventDefault(); save(event.nativeEvent.submitter.value === 'launch'); }}>
+      <p>Edit planning, evidence assessment and HyDE under Agent. Edit the shared answer prompt under RAG → Generation. Restore default changes the draft until you save settings.</p>
       <SettingsEditor key={record.revision} value={draft} onChange={setDraft} schema={record.schema} definitions={record.schema.$defs} />
       <p>Changes to corpus, chunking, embeddings or collection require re-ingestion before evaluation.</p>
       <div className="actions"><button disabled={busy} value="save">Save settings</button><button disabled={busy || activeJob} value="launch">Save and run golden set</button></div>
@@ -217,6 +218,15 @@ function GoldenSetPicker({ id, value, onChange }) {
   </div>;
 }
 
+const promptFields = {
+  'settings.agent.planner_system_prompt': ['Planner system prompt', 'Selects tools and plans the first searches. Enabled tool descriptions are appended automatically.'],
+  'settings.agent.assessment_system_prompt': ['Evidence assessment system prompt', 'Checks passage coverage and chooses whether to retrieve more evidence, answer or abstain.'],
+  'settings.agent.hyde_system_prompt': ['HyDE system prompt', 'Drafts search text only when hypothetical retrieval is enabled and the agent requests it. The draft is never evidence.'],
+  'settings.rag.generation.system_prompt': ['Generation system prompt', 'Controls final answers and citations for both standard RAG and the agent.'],
+  'settings.golden.judge_system_prompt': ['Judge system prompt', 'The live judge scores accuracy, groundedness and format from 1 to 4. The offline judge ignores these prompts.'],
+  'settings.golden.judge_citation_rubric': ['Judge citation rubric', 'Appended only when Evaluation → Citation grounding is enabled.'],
+};
+
 function SettingsEditor({ value, onChange, path = 'settings', schema, definitions }) {
   return <div className="settings">{Object.entries(value).map(([key, current]) => {
     const id = `${path}.${key}`;
@@ -233,12 +243,12 @@ function SettingsEditor({ value, onChange, path = 'settings', schema, definition
     if (id === 'settings.golden.golden_path') return <GoldenSetPicker key={key} id={id} value={current} onChange={update} />;
     let field = schema?.properties?.[key] || {};
     if (field.$ref) field = definitions[field.$ref.split('/').at(-1)];
-    if (id === 'settings.golden.judge_system_prompt' || id === 'settings.golden.judge_citation_rubric') {
+    if (promptFields[id]) {
+      const [title, hint] = promptFields[id];
       const citation = key === 'judge_citation_rubric';
       return <div className="field" key={key}>
-        <label htmlFor={id}>{citation ? 'Judge citation rubric' : 'Judge system prompt'}</label>
-        <small>{citation ? 'Appended only when Evaluation → Citation grounding is enabled.' :
-          'The live judge scores accuracy, groundedness and format from 1 to 4. The offline judge ignores these prompts.'}</small>
+        <label htmlFor={id}>{title}</label>
+        <small>{hint}</small>
         <textarea id={id} rows={citation ? 6 : 12} required value={current} onChange={e => update(e.target.value)} />
         <button type="button" disabled={current === field.default} onClick={() => update(field.default)}>Restore default</button>
       </div>;
@@ -252,7 +262,7 @@ function SettingsEditor({ value, onChange, path = 'settings', schema, definition
         : typeof current === 'boolean' ? <input id={id} type="checkbox" checked={current} onChange={e => update(e.target.checked)} />
         : ['integer', 'number'].includes(base.type) ? <input id={id} type="number" required={!nullable} step={base.type === 'integer' ? 1 : 'any'} value={current ?? ''} placeholder={nullable ? 'Use default / no limit' : ''} onChange={e => update(e.target.value === '' ? null : Number(e.target.value))} />
         : typeof current === 'object' ? <JsonField id={id} value={current} onChange={update} />
-        : <textarea id={id} rows={key === 'system_prompt' ? 8 : 2} value={current} onChange={e => update(e.target.value)} />}</div>;
+        : <textarea id={id} rows={2} value={current} onChange={e => update(e.target.value)} />}</div>;
   })}</div>;
 }
 
@@ -290,7 +300,7 @@ function SavedRunDetails({ run }) {
     <p>Golden set: {run.golden_path} · Corpus: {run.corpus_dir} · Question limit: {run.entry_limit ?? 'All'}</p>
     <div className="table-wrap"><table><thead><tr><th>Setting</th><th>Value</th></tr></thead><tbody>
       {flatten({ settings: run.settings, judge: run.judge_settings }).map(([key, value]) => <tr key={key}><td>{key}</td><td>
-        {['judge.rubric', 'settings.golden.judge_system_prompt', 'settings.golden.judge_citation_rubric'].includes(key)
+        {(key === 'judge.rubric' || promptFields[key])
           ? <details><summary>View saved prompt</summary><pre>{JSON.parse(value)}</pre></details> : value}
       </td></tr>)}
     </tbody></table></div>

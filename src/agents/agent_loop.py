@@ -111,6 +111,8 @@ class Agent:
         self.planning = {}
         if isinstance(self.provider, PlannerMeter):
             self.provider.cost, self.provider.usage = 0., None
+            self.provider.planner_prompt = self.limits.planner_system_prompt
+            self.provider.assessment_prompt = self.limits.assessment_system_prompt
             self.provider.planning = self.planning
             self.provider.log_context = self.log_context
         try:
@@ -242,7 +244,7 @@ class Agent:
         if not remaining or state["rounds"] >= self.limits.max_rounds or self.exhausted():
             return decision("stop at limit")
         evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
-        payload = dict(phase="assess", question=state["question"], enabled_tools=["policy"],
+        payload = dict(phase="assess", round=state["rounds"], question=state["question"], enabled_tools=["policy"],
                        summary=state["context"], history=state["history"], remaining_calls=min(5,remaining),
                        max_top_k=self.limits.max_top_k, hyde_available=self.hyde_available,
                        searches=[dict(args=s.args, retrieved=len(r.hits), hyde_used=r.hyde.get("used", False),

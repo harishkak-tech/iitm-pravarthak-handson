@@ -126,6 +126,20 @@ For new agentic evaluations, false abstention counts evidence-based abstentions 
 
 The planner and evidence assessor use the same suggested search depths. A simple lookup starts at 3–5 passages, eligibility or benefits at 5–8, multi-part questions at 8–12 and cross-policy comparisons at 12–20. The model can adjust these ranges within the configured cap. Follow-up searches target only missing facts. Each search in a split comparison is sized independently.
 
+### Editing prompts in Admin
+
+Open **Admin > Settings and runs**. Under **Agent**, edit the planner for initial tool
+selection, evidence assessment for follow-up searches and stopping decisions, or
+HyDE for the optional M3 search draft. The application supplies tool descriptions
+and validates structured responses. **RAG > Generation > Generation system prompt**
+controls final answers for both M2 and M3. Existing saved generation text is preserved.
+
+**Restore default** replaces only the selected draft. Choose **Save settings** to
+apply edits to new requests. Running evaluations keep their original settings.
+For a controlled comparison, change one prompt at a time and compare the same
+questions in fresh chats. Check the trace for changed queries, evidence coverage
+and citations. A retry depends on the model decision and remaining budget.
+
 ### Selective hypothetical retrieval (HyDE)
 
 In Admin settings, switch on `rag.retrieval.hypothetical_retrieval_enabled` to let the M3 planner and assessor choose `use_hyde` independently per policy search. The default is off. Enabling this setting also retains the existing M2 behaviour. Lexical-only searches and offline mode skip drafting. No reindexing is required.

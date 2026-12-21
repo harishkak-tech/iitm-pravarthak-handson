@@ -161,3 +161,33 @@ def test_public_react_route_keeps_answer_contract(web, monkeypatch):
     mock.assert_awaited_once_with("My question")
     assert web.get("/api/health").json() == {"status": "ok"}
     assert web.post("/api/ask_rag", json={"question": "  "}).status_code == 422
+
+
+def test_admin_prompts_preserve_legacy_generation_and_restore_defaults(web):
+    headers = sign_in(web)
+    url = "/api/admin/settings"
+    record = web.get(url, headers=headers).json()
+    cfg = record["settings"]
+    fields = record["schema"]["$defs"]["AgentSettings"]["properties"]
+    keys = ["planner_system_prompt", "assessment_system_prompt", "hyde_system_prompt"]
+    for key in keys:
+        del cfg["agent"][key]
+    cfg["rag"]["generation"]["system_prompt"] = "Existing generation"
+    body = dict(settings=cfg, expected_revision=record["revision"])
+    assert web.put(url, json=body, headers=headers).status_code == 200
+    saved = web.get(url, headers=headers).json()
+    cfg = saved["settings"]
+    assert cfg["rag"]["generation"]["system_prompt"] == "Existing generation"
+    for key in keys:
+        assert cfg["agent"][key] == fields[key]["default"]
+        cfg["agent"][key] = "Custom " + key
+    body = dict(settings=cfg, expected_revision=saved["revision"])
+    assert web.put(url, json=body, headers=headers).status_code == 200
+    saved = web.get(url, headers=headers).json()
+    assert saved["settings"]["agent"] == cfg["agent"]
+    body["expected_revision"] = saved["revision"]
+    cfg["agent"]["planner_system_prompt"] = "   "
+    assert web.put(url, json=body, headers=headers).status_code == 422
+    cfg["agent"]["planner_system_prompt"] = fields["planner_system_prompt"]["default"]
+    assert web.put(url, json=body, headers=headers).status_code == 200
+    assert web.get(url, headers=headers).json()["settings"]["agent"] == cfg["agent"]

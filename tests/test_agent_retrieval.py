@@ -705,3 +705,44 @@ def test_hyde_failure_and_budget(corpus, monkeypatch, mode):
     else:
         assert seen == [None] and not agent.trace[0]["hyde"]["used"]
         assert state["results"][0].cost_usd == (None if mode == "outage" else .02)
+
+
+def test_custom_prompts_reach_only_their_model_stage(corpus, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    import openai
+
+    cfg, _ = corpus
+    cfg.use_fake = False
+    cfg.rag.retrieval.hypothetical_retrieval_enabled = True
+    cfg.agent.planner_system_prompt = "Custom plan"
+    cfg.agent.assessment_system_prompt = "Custom check"
+    cfg.agent.hyde_system_prompt = "Custom draft"
+    cfg.rag.generation.system_prompt = "Custom answer"
+    args = step("training", "semantic", use_hyde=True)["args"]
+
+    def completion(content):
+        return SimpleNamespace(usage=None, choices=[SimpleNamespace(
+            message=SimpleNamespace(content=content), finish_reason="stop")])
+
+    plan = AsyncMock(side_effect=[
+        completion(json.dumps(dict(steps=[dict(policy=args, confidence=1.)]))),
+        completion(json.dumps(dict(decision="sufficient", missing_information=[])))])
+    client = MagicMock()
+    client.return_value.__aenter__.return_value.chat.completions.create = plan
+    monkeypatch.setattr(openai, "AsyncOpenAI", client)
+    monkeypatch.setenv("OPENAI_API_KEY", "offline")
+    generate = AsyncMock(side_effect=[completion("Training eligibility"),
+                                      completion("Training [jobs.txt#page-1-chunk-0]")])
+    monkeypatch.setattr(p, "_client", SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=generate))), raising=False)
+    monkeypatch.setattr(p, "retrieve", lambda *a, **kw: [
+        dict(source="jobs.txt", chunk_id="jobs.txt#page-1-chunk-0", text="Youth receive training.")])
+    state = asyncio.run(run_graph("Who receives training?", Agent(settings=cfg)))
+    assert state["status"] == "completed"
+    initial, check = [call.kwargs["messages"] for call in plan.await_args_list]
+    draft, answer = [call.kwargs["messages"] for call in generate.await_args_list]
+    assert initial[0]["content"].startswith("Custom plan") and "Enabled tools" in initial[0]["content"]
+    assert check[0] == {"role": "system", "content": "Custom check"}
+    assert draft[0] == {"role": "system", "content": "Custom draft"}
+    assert draft[1] == {"role": "user", "content": "training"}
+    assert "Custom answer" in answer[0]["content"]
