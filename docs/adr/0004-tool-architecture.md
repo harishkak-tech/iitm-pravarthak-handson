@@ -21,6 +21,8 @@ One LangGraph agent serves the CLI, Agent chat, public chat and M3 golden runs. 
 
 Defaults allow 10 tool steps across five rounds, 20 returned chunks per search, 32,000 evidence characters and 120 seconds of active processing. Human approval time is excluded. The optional USD threshold applies between calls, including before synthesis. Unknown pricing stops further work when a threshold is set. In-flight requests can exceed it. Planner and synthesis requests are additional to tool counts. Read-only tools allow two transient retries. Three consecutive exhausted invocations open the circuit for 30 seconds before a single recovery probe. Timeouts bound the wait and cannot cancel work already running on another thread.
 
+The existing retrieval setting permits optional HyDE on individual M3 semantic and hybrid calls. A model-generated passage can improve vocabulary alignment but can also bias retrieval. Keep BM25 and reranking on the original search query so exact terms survive. Keep the draft out of assessment evidence and answer generation. Use the per-search records to compare coverage, cost and latency against an unexpanded control. No external lookup tool is invoked by this option.
+
 The trade-off is extra inference cost and latency for another opportunity to recover missing evidence. The same model can misjudge coverage repeatedly. Use the paired evaluation to measure whether these extra calls help. Record strategy changes, incomplete costs, abstentions and failed approvals alongside retrieval hits and judge results. No live improvement is assumed.
 
 ## Memory and security

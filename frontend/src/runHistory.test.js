@@ -33,3 +33,13 @@ test('agentic history shows per-search choices and limits even with fixed M2 def
   assert.equal(result.rerank, 'Per search');
   assert.equal(result.budget, '26,000 chars');
 });
+
+test('agentic HyDE is available per search only when enabled', () => {
+  const summary = (enabled, usage) => retrievalSummary({ summary: {kpis: {hyde_usage: usage}}, settings: {
+    golden: {mode: 'agentic'},
+    rag: {retrieval: {hypothetical_retrieval_enabled: enabled, query_rewrite_enabled: true}},
+  } });
+  assert.equal(summary(true, {numerator: 1, denominator: 4}).hypothetical, '1 / 4 searches');
+  assert.equal(summary(true).hypothetical, 'Enabled \u00b7 usage unknown');
+  assert.equal(summary(false).hypothetical, 'Off');
+});

@@ -126,6 +126,14 @@ For new agentic evaluations, false abstention counts evidence-based abstentions 
 
 The planner and evidence assessor use the same suggested search depths. A simple lookup starts at 3–5 passages, eligibility or benefits at 5–8, multi-part questions at 8–12 and cross-policy comparisons at 12–20. The model can adjust these ranges within the configured cap. Follow-up searches target only missing facts. Each search in a split comparison is sized independently.
 
+### Selective hypothetical retrieval (HyDE)
+
+In Admin settings, switch on `rag.retrieval.hypothetical_retrieval_enabled` to let the M3 planner and assessor choose `use_hyde` independently per policy search. The default is off. Enabling this setting also retains the existing M2 behaviour. Lexical-only searches and offline mode skip drafting. No reindexing is required.
+
+The agent favours hybrid search with reranking for named schemes, exact terminology and eligibility criteria. A hypothetical passage can help bridge wording differences in complex scenarios. When the first search misses evidence, the assessor is prompted to try a different search if feasible. This is guidance, so the model may still abstain. Only the dense embedding uses the draft. BM25 and the reranker use the original tool query. Only retrieved passages support the answer.
+
+Check the proposal, the actual tool arguments and the HyDE event under Retrieval traces. A generated draft adds a model call. Logs include a screened preview, model, time and cost. Use fictional inputs. Unsafe, empty or unavailable drafts fall back to ordinary retrieval within budget. Unknown pricing marks cost incomplete and stops work when a cost cap applies. A transient search retry reuses the same draft. Golden history reports searches using a draft over searches with a recorded HyDE decision. Earlier runs lack this count.
+
 ### Tool selection
 
 The planner uses policy retrieval directly for facts within a named scheme, including its verticals, eligibility rules and benefits. Keep the full name and version in the search query. Use scheme discovery for cross-scheme searches such as `["urban", "youth"]`. Each keyword must contain 2 to 32 ASCII letters or digits. For an explicit catalogue relationship lookup, pass the exact parent name in `umbrella`, select `component` or `reference`, and set `terms` to `["all"]`. The hierarchy lookup ignores the keywords. The assessment can request policy passages for facts missing from catalogue results.

@@ -32,6 +32,8 @@ class RetrievalQuery(PolicyQuestion):
     top_k: int = Field(ge=1, le=40, strict=True)
     strategy: Literal["semantic", "lexical", "hybrid"]
     rerank: bool = Field(strict=True)
+    use_hyde: bool = Field(default=False, strict=True,
+        description="Opt in to a hypothetical passage for dense retrieval only when it helps bridge wording differences.")
     source: str | None = Field(default=None, min_length=1, max_length=250)
     page: int | None = Field(default=None, ge=1, le=100000)
 
@@ -74,6 +76,7 @@ class Result(BaseModel):
     evidence: list[dict] = Field(default_factory=list)
     retrieved: list[str] = Field(default_factory=list)
     quarantined: int = 0
+    hyde: dict = Field(default_factory=dict)
     hits: list[dict] = Field(default_factory=list)
     confidence: float = Field(default=1, ge=0, le=1)
 

@@ -26,7 +26,7 @@ def load_index(rag, strategy):
                     {**c.metadata, "kb_version": version}) for c in chunks], version
 
 
-def ranked(args, rag, snapshot, *, stats=None):
+def ranked(args, rag, snapshot, *, stats=None, dense_query=None):
     from src.pipeline import pipeline as p
     index, version = snapshot
     settings = rag.retrieval
@@ -52,7 +52,7 @@ def ranked(args, rag, snapshot, *, stats=None):
     else:
         hits = p.retrieve(args.query, index, k=candidates, use_qdrant=settings.use_qdrant,
                           strategy=args.strategy, rrf_k=settings.rrf_k, collection_name=rag.collection_name(),
-                          rag_settings=rag, metadata_filters=filters)
+                          rag_settings=rag, metadata_filters=filters, dense_query=dense_query)
     if args.rerank and args.scheme and args.strategy != "semantic" and index:
         from .shared_chunks import matched_ids
         ids = matched_ids(args.scheme, version)
@@ -73,6 +73,41 @@ def ranked(args, rag, snapshot, *, stats=None):
     return hits, p.filter_evidence(hits, settings.rerank_score_threshold if args.rerank else None)
 
 
+async def dense_expansion(args, agent):
+    """Keep synthetic text out of evidence, history, assessment and synthesis."""
+    from src.pipeline import pipeline as p
+    from .session import PRIVATE
+
+    if not (args.use_hyde and agent and agent.hyde_available and args.strategy != "lexical"):
+        return None, dict(used=False, cost_usd=0., elapsed_ms=0)
+    if agent.hyde_draft is not None:
+        return agent.hyde_draft
+
+    started = perf_counter()
+    rag = agent.settings.rag
+    info = dict(model=rag.retrieval.hypothetical_retrieval_model, used=False, cost_usd=None)
+    dense = None
+    try:
+        # Leave time for ordinary retrieval if the optional draft times out.
+        draft, cost = await asyncio.wait_for(
+            p.draft_hypothetical_query(args.query, rag_settings=rag, agentic=True),
+            timeout=min(10., agent.timeout / 2, agent.remaining() / 2))
+        info["cost_usd"] = cost
+        if not draft or draft == args.query:
+            info["outcome"] = "unchanged"
+        elif len(draft) > 2000 or not safe(draft) or PRIVATE.search(draft):
+            info["outcome"] = "withheld"
+        else:
+            dense = draft
+            info.update(used=True, outcome="expanded", preview=audit.clean(draft))
+    except Exception as exc:
+        info.update(outcome="unavailable", error=type(exc).__name__)
+    info["elapsed_ms"] = round((perf_counter() - started) * 1000)
+    audit.agent_event("HyDE", agent.log_context, strategy=args.strategy, **info)
+    agent.hyde_draft = dense, info
+    return dense, info
+
+
 async def search(args, agent=None):
     from src.settings_store import load_settings
     rag = agent.settings.rag if agent else load_settings().rag
@@ -85,7 +120,11 @@ async def search(args, agent=None):
         if agent:
             agent.snapshot = snapshot
     stats = {}
-    hits, evidence = await asyncio.to_thread(ranked, args, rag, snapshot, stats=stats)
+    dense, hyde = await dense_expansion(args, agent)
+    if args.use_hyde and agent and agent.exhausted(hyde["cost_usd"]):
+        return Result(text="Budget exhausted after HyDE.", error="budget_exhausted",
+                      cost_usd=hyde["cost_usd"], hyde=hyde)
+    hits, evidence = await asyncio.to_thread(ranked, args, rag, snapshot, stats=stats, dense_query=dense)
     rejected = stats.get("quarantined", 0)
     if rejected:
         audit.event("Passages quarantined", count=rejected)
@@ -95,7 +134,7 @@ async def search(args, agent=None):
     summary = f"{len(evidence)} passages selected from {len(hits)} results."
     if rejected:
         summary += f" {rejected} unsafe candidates withheld."
-    return Result(text=summary, quarantined=rejected,
+    return Result(text=summary, quarantined=rejected, hyde=hyde, cost_usd=hyde["cost_usd"],
                   sources=[h["chunk_id"] for h in evidence], evidence=evidence,
                   retrieved=[h["source"] for h in hits], hits=hits)
 

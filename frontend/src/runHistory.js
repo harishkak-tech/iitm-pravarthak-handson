@@ -10,13 +10,17 @@ export function retrievalSummary(run) {
   const r = run.settings?.rag?.retrieval ?? {};
   if (run.settings?.golden?.mode === 'agentic') {
     const agent = run.settings.agent ?? {};
+    const usage = run.summary?.kpis?.hyde_usage;
+    const hypothetical = usage
+      ? usage.numerator + ' / ' + usage.denominator + ' searches'
+      : r.hypothetical_retrieval_enabled ? 'Enabled \u00b7 usage unknown' : toggle(r.hypothetical_retrieval_enabled);
     return {
       strategy: 'Per search',
       topK: agent.max_top_k == null ? 'Per search' : 'Up to ' + agent.max_top_k,
       rrfK: r.rrf_k ?? missing,
       rerank: 'Per search',
       rewrite: 'Agent',
-      hypothetical: 'Off',
+      hypothetical,
       budget: agent.evidence_chars == null ? missing : agent.evidence_chars.toLocaleString('en-US') + ' chars',
     };
   }

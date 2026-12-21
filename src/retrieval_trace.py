@@ -43,7 +43,7 @@ def agent_event(stage, fallback, **fields):
 def arguments(args):
     fields = {}
     for key, value in args.items():
-        if key not in {"query","terms","level","umbrella","service","percent","strategy","top_k","rerank","source","page","scheme"}:
+        if key not in {"query","terms","level","umbrella","service","percent","strategy","top_k","rerank","use_hyde","source","page","scheme"}:
             fields[key] = "[withheld]"
         elif isinstance(value, list):
             fields[key] = [clean(term) for term in value]

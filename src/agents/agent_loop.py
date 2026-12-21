@@ -61,6 +61,7 @@ class Agent:
         from src.settings_store import load_settings
         self.settings = settings or load_settings()
         self.limits = self.settings.agent
+        self.hyde_draft = None
         self.snapshot = None
         self.intervals = []
         self.session, self.provider = session, provider or PlannerMeter()
@@ -71,12 +72,16 @@ class Agent:
         self.clock = clock
         self.circuits = {name: Circuit() for name in self.tools}
 
+    @property
+    def hyde_available(self):
+        return self.settings.rag.retrieval.hypothetical_retrieval_enabled and not self.settings.use_fake
+
     def remaining(self):
         return max(0., self.deadline - time.monotonic())
 
-    def exhausted(self):
+    def exhausted(self, extra_cost=0.):
         cap = self.limits.max_cost_usd
-        costs = [getattr(self.provider,"cost",0)] + [t.get("cost_usd",0) for t in self.trace]
+        costs = [extra_cost, getattr(self.provider,"cost",0)] + [t.get("cost_usd",0) for t in self.trace]
         return not self.remaining() or (cap is not None and (None in costs or sum(costs) >= cap))
 
     def bounded(self, steps, previous=()):
@@ -86,6 +91,8 @@ class Agent:
                 args = RetrievalQuery.model_validate(step.args)
                 args.top_k = min(args.top_k, self.limits.max_top_k)
                 args.query = " ".join(args.query.split())
+                if not self.hyde_available or args.strategy == "lexical":
+                    args.use_hyde = False
                 step = step.model_copy(update={"args": args.model_dump(exclude_none=True)})
                 signature = args.model_dump_json().casefold()
                 if signature in seen:
@@ -108,7 +115,8 @@ class Agent:
             self.provider.log_context = self.log_context
         try:
             steps, context, history, planner, response = await asyncio.wait_for(
-                prepare_turn(state["question"], self.session, self.provider, self.tools, self.limits),
+                prepare_turn(state["question"], self.session, self.provider, self.tools, self.limits,
+                             hyde_available=self.hyde_available),
                 self.remaining())
             steps = self.bounded(steps)
             audit.plan(steps, planner)
@@ -186,7 +194,16 @@ class Agent:
         step = state["steps"][len(results)]
         self.attempts = 0
         started = time.perf_counter()
-        result = await self.call(step) if state["allowed"] else failure("denied")
+        # One draft per policy step, even if a transient search failure triggers a retry.
+        self.hyde_draft = None
+        try:
+            result = await self.call(step) if state["allowed"] else failure("denied")
+            if self.hyde_draft and not result.hyde:
+                # Preserve draft diagnostics even when retrieval subsequently fails.
+                result.hyde = self.hyde_draft[1]
+                result.cost_usd = result.hyde["cost_usd"]
+        finally:
+            self.hyde_draft = None
         ended = time.perf_counter()
         if step.tool == "policy" and self.attempts:
             self.intervals.append(("retrieval", started, ended))
@@ -196,7 +213,7 @@ class Agent:
                                confidence=step.confidence))
         if step.tool == "policy":
             self.trace[-1].update(
-                quarantined=result.quarantined,
+                quarantined=result.quarantined, hyde=result.hyde,
                 retrieved_ids=[audit.clean(h["chunk_id"]) for h in result.hits],
                 selected_ids=[audit.clean(h["chunk_id"]) for h in result.evidence],
             )
@@ -227,8 +244,8 @@ class Agent:
         evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
         payload = dict(phase="assess", question=state["question"], enabled_tools=["policy"],
                        summary=state["context"], history=state["history"], remaining_calls=min(5,remaining),
-                       max_top_k=self.limits.max_top_k,
-                       searches=[dict(args=s.args, retrieved=len(r.hits),
+                       max_top_k=self.limits.max_top_k, hyde_available=self.hyde_available,
+                       searches=[dict(args=s.args, retrieved=len(r.hits), hyde_used=r.hyde.get("used", False),
                                       passage_ids=[h["chunk_id"] for h in r.evidence])
                                  for s,r in zip(steps,state["results"]) if s.tool=="policy"],
                        catalogue=[r.text[:2500] for s,r in zip(steps,state["results"])

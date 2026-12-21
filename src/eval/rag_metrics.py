@@ -93,6 +93,9 @@ def compute_kpis(rows: list[dict]) -> dict:
         return {"numerator": sum(flags), "denominator": len(flags),
                 "rate": sum(flags) / len(flags) if flags else None}
 
+    hyde = [step["hyde"]["used"] for row in rows
+            for step in row.get("agent_diagnostics", {}).get("execution", [])
+            if step.get("tool") == "policy" and "used" in (step.get("hyde") or {})]
     incomplete = sum(bool(r.get("agent_diagnostics", {}).get("cost_incomplete")) for r in rows)
     answered = [r for r in rows if outcome(r) == "answered"]
     unanswerable = [r for r in rows if r["answerability"] == "unanswerable"]
@@ -100,6 +103,7 @@ def compute_kpis(rows: list[dict]) -> dict:
     use_rag_seconds = bool(rows) and all(r.get("rag_seconds", 0) > 0 for r in rows)
     latencies = [r["rag_seconds"] if use_rag_seconds else r["elapsed_seconds"] for r in rows]
     return {
+        **({"hyde_usage": rate(hyde)} if hyde else {}),
         "task_success": rate([r["pass_fail"] and outcome(r) != "failed" for r in rows]),
         "execution_failure": rate([outcome(r) == "failed" for r in rows]),
         "unanswered": rate([outcome(r) != "answered" for r in answerable]),
