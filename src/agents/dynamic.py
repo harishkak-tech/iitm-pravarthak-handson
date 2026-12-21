@@ -3,12 +3,13 @@ import json
 import os
 import re
 from decimal import Decimal
-
 from functools import lru_cache
 from typing import Literal, Union
+from uuid import uuid4
 
 from pydantic import Field, ValidationError, create_model, model_validator
 
+from src import retrieval_trace as audit
 from .planner import Step
 from .session import PRIVATE, AMOUNT, RATE, context_payload, fields
 from .tools import TOOLS, Args, RetrievalQuery
@@ -106,16 +107,69 @@ def response_format(payload):
         "name": model.__name__, "strict": True, "schema": schema}}
 
 
-def validation_fields(exc):
+def plan_preview(content, enabled):
+    """Inspect only recognized fields. Never persist raw model output or arbitrary keys."""
+    preview = {"enabled_tools": list(enabled), "proposals": []}
+    try:
+        body = json.loads(content)
+    except (ValueError, RecursionError):
+        return dict(preview, issue="invalid_json")
+    if not isinstance(body, dict) or not isinstance(body.get("steps"), list):
+        return dict(preview, issue="invalid_steps")
+    if not body["steps"]:
+        preview["issue"] = "empty_plan"
+    for index, step in enumerate(body["steps"][:5]):
+        names = [name for name in enabled if isinstance(step, dict) and name in step]
+        if not names:
+            preview["proposals"].append(dict(index=index, tool="unrecognized", arguments={}))
+        for name in names:
+            raw = step[name]
+            params = {}
+            if isinstance(raw, dict):
+                for key in TOOLS[name].schema.model_fields:
+                    if key not in raw:
+                        continue
+                    value = raw[key]
+                    if key in {"amount", "pin"}:
+                        params[key] = "[withheld]"
+                    elif key == "terms" and isinstance(value, list):
+                        params[key] = [audit.clean(t)[:80] if isinstance(t, str) else "[invalid]"
+                                       for t in value[:6]]
+                    elif isinstance(value, str):
+                        params[key] = audit.clean(value)[:250]
+                    elif value is None or isinstance(value, bool):
+                        params[key] = value
+                    elif isinstance(value, (int, float)) and -100000 <= value <= 100000:
+                        params[key] = value
+                    else:
+                        params[key] = "[withheld]"
+            confidence = step.get("confidence")
+            preview["proposals"].append(dict(index=index, tool=name, arguments=params,
+                confidence=confidence if type(confidence) in (float, int) and 0 <= confidence <= 1 else None))
+    return preview
+
+
+def validation_fields(exc, proposals=()):
     """Never log input values, exception messages or model-provided extra keys."""
     if not isinstance(exc, ValidationError):
         return []
     fields = {"steps", *TOOLS} | set(Step.model_fields) | set(EvidenceAssessment.model_fields)
     for tool in TOOLS.values():
         fields.update(tool.schema.model_fields)
-    return [{"field": ".".join(str(k) if isinstance(k, int) or k in fields else "?"
-                               for k in err["loc"]) or "response", "type": err["type"]}
-            for err in exc.errors(include_input=False, include_context=False)[:8]]
+    result = []
+    for err in exc.errors(include_input=False, include_context=False):
+        loc = err["loc"]
+        # Pydantic tries every union branch. Hide errors from unrelated tools.
+        if len(loc) >= 3 and loc[0] == "steps" and str(loc[2]).startswith("Call_"):
+            names = {p["tool"] for p in proposals if p["index"] == loc[1]}
+            if names and "unrecognized" not in names and loc[2][5:] not in names:
+                continue
+            loc = loc[:2] + loc[3:]
+        path = ".".join(str(k) if isinstance(k, int) or k in fields else "?" for k in loc)
+        result.append({"field": path or "response", "type": err["type"]})
+        if len(result) == 8:
+            break
+    return result
 
 
 class PlanningError(RuntimeError):
@@ -126,6 +180,8 @@ class PlannerMeter:
     def __init__(self):
         self.cost = 0.0
         self.usage = None
+        self.planning = {}
+        self.log_context = {"id": str(uuid4())}
 
     async def __call__(self, payload):
         try:
@@ -169,6 +225,10 @@ async def propose(payload, meter=None):
     content = choice.message.content or ""
     if assessing:
         return EvidenceAssessment.model_validate_json(content)
+    if meter is not None:
+        preview = plan_preview(content, payload["enabled_tools"])
+        meter.planning.update(preview)
+        audit.agent_event("Proposed plan", meter.log_context, **preview)
     plan = plan_model(tuple(payload["enabled_tools"])).model_validate_json(content)
     steps = []
     for call in plan.steps:

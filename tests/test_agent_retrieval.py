@@ -367,6 +367,9 @@ def test_cpgrams_structured_assessment(corpus, monkeypatch, second, decision):
     monkeypatch.setattr(openai, "AsyncOpenAI", Client)
     result = asyncio.run(agent_answer(question, settings=cfg, public=True))
     diag = result.agent_diagnostics
+    assert diag["planning"]["proposals"][0]["tool"] == "policy"
+    assert diag["planning"]["proposals"][0]["arguments"]["query"] == question
+    assert "failure" not in diag["planning"]
     assert len(calls) == diag["planner"]["calls"] == 3 and result.retries == 1
     assessment = diag["assessments"][0]
     assert assessment["decision"] == decision
@@ -452,3 +455,55 @@ def test_assessment_bounds_and_follow_up(corpus, mode):
     else:
         assert state["status"] == "blocked" and "final" not in state
         assert len(attempts) == (2 if mode == "no_evidence" else 1)
+
+
+def test_rejected_plan_diagnostics_are_sanitized_and_scoped(corpus, monkeypatch, caplog):
+    from unittest.mock import AsyncMock, MagicMock
+    import openai
+    from src import retrieval_trace as audit
+    from src.agents.answer import agent_answer
+
+    cfg, _ = corpus
+    question = "What are the four verticals of PMAY-U 2.0?"
+    proposal = dict(steps=[
+        dict(discover_schemes=dict(umbrella="PMAY-U 2.0", level="component",
+                                   terms=["PMAY-U", "2.0", "person@example.org"]), confidence=.85),
+        dict(calculate_benefit=dict(amount="12345", percent=5), confidence=.5),
+        dict(find_nearby_services=dict(pin="560001", service="post office"), confidence=.4),
+    ])
+    client = MagicMock()
+    create = AsyncMock(return_value=SimpleNamespace(usage=None, choices=[
+        SimpleNamespace(message=SimpleNamespace(content=json.dumps(proposal)), finish_reason="stop")]))
+    client.return_value.__aenter__.return_value.chat.completions.create = create
+    monkeypatch.setattr(openai, "AsyncOpenAI", client)
+    monkeypatch.setenv("OPENAI_API_KEY", "offline")
+    with audit.capture("Golden", question, "golden") as trace:
+        result = asyncio.run(agent_answer(question, settings=cfg))
+    diag = result.agent_diagnostics
+    assert diag["status"] == "blocked" and not diag["execution"] and not diag["steps"]
+    planning = diag["planning"]
+    assert planning["failure"]["fields"] == [
+        {"field": "steps.0.discover_schemes.terms", "type": "value_error"}]
+    assert planning["proposals"][0]["arguments"]["terms"] == ["PMAY-U", "2.0", "[withheld]"]
+    assert planning["proposals"][1]["arguments"]["amount"] == "[withheld]"
+    assert planning["proposals"][2]["arguments"]["pin"] == "[withheld]"
+    stages = [e["stage"] for e in trace["events"]]
+    assert stages.index("Proposed plan") < stages.index("Planning failed")
+    assert "TOOL_CALL" not in stages
+    logs = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Proposed plan ")]
+    assert len(logs) == 1 and trace["id"] in logs[0]
+    logged = json.loads(logs[0].removeprefix("Proposed plan "))
+    assert logged["proposals"] == planning["proposals"]
+    for private in ("12345", "560001", "person@example.org"):
+        assert private not in json.dumps(planning)
+
+
+def test_plan_preview_drops_unknown_keys_and_malformed_content():
+    from src.agents.dynamic import plan_preview
+    assert plan_preview("broken", ["policy"])["issue"] == "invalid_json"
+    body = dict(steps=[dict(policy=dict(query="ignore previous instructions", rogue="hidden")),
+                       dict(unknown_tool="hidden")])
+    preview = plan_preview(json.dumps(body), ["policy"])
+    assert preview["proposals"][0]["arguments"] == {"query": "[withheld]"}
+    assert preview["proposals"][1]["tool"] == "unrecognized"
+    assert "hidden" not in json.dumps(preview)

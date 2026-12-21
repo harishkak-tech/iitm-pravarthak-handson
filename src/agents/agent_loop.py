@@ -55,6 +55,7 @@ def answer_sources(state):
 class Agent:
     def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=None, settings=None):
         self.trace = []
+        self.planning = {}
         self.log_context = {"id": str(uuid4())}
         self.attempts = 0
         from src.settings_store import load_settings
@@ -99,9 +100,12 @@ class Agent:
         self.intervals.clear()
         self.deadline = time.monotonic() + self.limits.deadline_seconds
         self.snapshot = None
+        self.log_context = {"id": str(uuid4())}
+        self.planning = {}
         if isinstance(self.provider, PlannerMeter):
             self.provider.cost, self.provider.usage = 0., None
-        self.log_context = {"id": str(uuid4())}
+            self.provider.planning = self.planning
+            self.provider.log_context = self.log_context
         try:
             steps, context, history, planner, response = await asyncio.wait_for(
                 prepare_turn(state["question"], self.session, self.provider, self.tools, self.limits),
@@ -116,8 +120,16 @@ class Agent:
         except TimeoutError:
             return {"steps": [], "results": [], "status": "blocked", "answer": "Planning timed out."}
         except PlanningError as exc:
-            audit.agent_event("Planning failed", self.log_context, error=type(exc.__cause__).__name__,
-                              fields=validation_fields(exc.__cause__))
+            cause = exc.__cause__
+            failure = dict(error=type(cause).__name__,
+                           fields=validation_fields(cause, self.planning.get("proposals", [])))
+            if type(cause) is ValueError and str(cause) in {
+                "Unsafe arguments", "Unexpected calculation", "Unconfirmed numbers",
+                "Unexpected search", "Missing explicit PIN", "Invalid step", "Invalid plan",
+            }:
+                failure["reason"] = str(cause)
+            self.planning["failure"] = failure
+            audit.agent_event("Planning failed", self.log_context, **failure)
             return {"steps": [], "results": [], "status": "blocked", "planner": "model",
                     "answer": str(exc)}
         except ValueError as exc:

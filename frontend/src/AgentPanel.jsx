@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {request} from './api.js';
 import {chatCommand} from './chat.js';
 import './agent.css';
+import {PlanningDetails} from './TracePanel.jsx';
 
 const labels = {
   discover_schemes:'Scheme discovery', calculate_benefit:'Benefit calculator',
@@ -110,6 +111,7 @@ export default function AgentPanel({token,onExpired,activeChat}) {
       {recent.map(([q,a],i)=><div key={i}><p className="bubble">{q}</p><div className="reply">{a}</div></div>)}
       {showLast && <>{last.question && <p className="bubble">{last.question}</p>}<div className="reply">{last.answer}</div></>}
       {last && <aside><small>{last.planner} · {last.plan.map(t=>labels[t]).join(' → ')} · {last.status}</small>
+        <PlanningDetails planning={last.planning}/>
         {last.sources?.length>0&&<details><summary>Sources ({last.sources.length})</summary>{last.sources.map(s=><div key={s}>{s}</div>)}</details>}
         {last.id && <Review key={last.id} busy={busy} save={body=>action(async()=>{
           await call('/runs/'+last.id,'PUT',body);await load(sid);setView('Run metrics')

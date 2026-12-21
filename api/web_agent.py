@@ -162,6 +162,7 @@ async def advance(owner, turn, payload):
         response = await execute_turn(owner, turn, payload)
         trace["status"] = response["status"]
         response["trace_id"] = trace["id"]
+        response["planning"] = turn.agent.planning
         return response
 
 

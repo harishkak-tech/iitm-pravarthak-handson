@@ -1,6 +1,29 @@
 import React, {useState, useEffect} from 'react';
 import {request} from './api.js';
 
+export function PlanningDetails({planning}) {
+  if (!planning?.proposals && !planning?.failure) return null;
+  const {proposals = [], enabled_tools = [], failure, issue} = planning;
+  return <details open={!!failure}>
+    <summary>{failure ? 'Planning failed' : 'Proposed plan'} · {proposals.length} proposed</summary>
+    <p>These are model proposals before validation. Only tool calls confirm execution.</p>
+    {enabled_tools.length > 0 && <p>Enabled tools: {enabled_tools.join(', ')}</p>}
+    {issue && <p>Invalid response structure ({issue}). Raw output withheld.</p>}
+    {proposals.map((p,i) => <div key={i}>
+      <strong>Step {p.index + 1} · {p.tool}</strong>
+      {p.confidence != null && <small> / {Math.round(p.confidence * 100)}% confidence</small>}
+      <pre>{JSON.stringify(p.arguments, null, 2)}</pre>
+    </div>)}
+    {failure && <><strong>{failure.error}</strong> {failure.reason}
+      <ul>{failure.fields?.map(({field, type}, i) => <li key={i}>
+        <code>{field}</code> — {type}
+        {field.endsWith('discover_schemes.terms') && type === 'value_error' &&
+          <p>Each keyword must contain 2 to 32 letters (A-Z) or digits. Spaces and punctuation are rejected.</p>}
+      </li>)}</ul>
+    </>}
+  </details>;
+}
+
 function Calls({events}) {
   const calls=events.filter(e=>e.stage==='TOOL_CALL');
   if(!calls.length) return <p>No tools invoked.</p>;
@@ -42,7 +65,7 @@ function Stage({event}) {
   </li>;
 }
 
-export default function TracePanel({token,onExpired}) {
+export default function TracePanel({token,onExpired,diagnostics=false}) {
   const [rows,setRows] = useState([]);
   const [active,setActive] = useState(null);
   const [events,setEvents] = useState([]);
@@ -60,9 +83,11 @@ export default function TracePanel({token,onExpired}) {
     finally {setBusy(false);}
   }
   useEffect(()=>{load(null)},[]);
+  const proposed = events.find(e => e.stage === 'Proposed plan');
+  const failure = events.find(e => e.stage === 'Planning failed');
   const matches=rows.filter(r=>[r.id,r.question,r.channel,r.status].join(' ').toLowerCase().includes(filter.toLowerCase()));
   return <section className="card agent">
-    <div className="section-title"><h3>Retrieval traces</h3>
+    <div className="section-title"><h3>{diagnostics ? 'Recent answer diagnostics' : 'Retrieval traces'}</h3>
       <button disabled={busy} onClick={()=>load(null)}>{active?'Back to traces':'Refresh'}</button>
     </div>
     {error && <p role="alert">{error}</p>}
@@ -71,6 +96,8 @@ export default function TracePanel({token,onExpired}) {
       <h4>{active.question}</h4>
       <p>{active.channel} / {active.status} / {active.elapsed.toFixed(2)} s</p>
       <small>Trace ID {active.id}</small>
+      <PlanningDetails planning={{...proposed, failure}}/>
+      {diagnostics && !proposed && <p>No pre-validation proposal recorded for this request.</p>}
       <Calls events={events}/>
       <h4>Timeline</h4>
       <ol>{events.map((event,i)=><Stage event={event} key={i}/>)}</ol>

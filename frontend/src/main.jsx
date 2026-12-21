@@ -8,7 +8,7 @@ import { retrievalSummary } from './runHistory.js';
 import './runHistory.css';
 import {appendTurn, chatCommand, readChat, recentContext, saveChat} from './chat.js';
 import MetadataReview from './MetadataReview.jsx';
-import TracePanel from './TracePanel.jsx';
+import TracePanel, {PlanningDetails} from './TracePanel.jsx';
 import ExtractionTest from './ExtractionTest.jsx';
 import AgentPanel from './AgentPanel.jsx';
 
@@ -45,7 +45,7 @@ function App() {
     const text = question.trim();
     if (chatCommand(text)) return resetChat();
     const turns = chat.expires > Date.now() ? chat.turns : [];
-    setBusy(true); setError(''); setSending(text); setQuestion('');
+    setBusy(true); setError(''); setAnswer(null); setSending(text); setQuestion('');
     try {
       const data = await request('/chat', { method: 'POST', body: { question: text, history: recentContext(turns) }, signal: AbortSignal.timeout(180000) });
       if (typeof data.content !== 'string') throw new Error('The assistant returned an incomplete response. Please try again.');
@@ -186,7 +186,12 @@ function Admin({ token, answer, onExpired }) {
       rejudge={rejudge} blocked={busy || activeJob || !record} jobs={jobs}
       dirty={record && JSON.stringify(draft) !== JSON.stringify(record.settings)} />}
     {tab === 'Pipeline runs' && <RunBrowser runs={history.runs} golden={false} token={token} onError={handleError} />}
-    {tab === 'Answer diagnostics' && <div className="card"><h3>Latest answer diagnostics</h3>{answer ? <><Markdown>{answer.content}</Markdown><h4>Sources, retrieved chunks, evidence and citations</h4><Json value={answer} /></> : <p>Ask a question to inspect its evidence and diagnostics.</p>}</div>}
+    {tab === 'Answer diagnostics' && <>
+      <TracePanel token={token} onExpired={onExpired} diagnostics />
+      {answer && <details className="card"><summary>Latest public answer in this tab</summary>
+        <Markdown>{answer.content}</Markdown><h4>Sources, retrieved chunks, evidence and citations</h4>
+        <Json value={answer} /></details>}
+    </>}
   </section>;
 }
 
@@ -435,7 +440,7 @@ function RunBrowser({ runs, golden, token, onError, jobs, rejudge, blocked, dirt
     <details><summary>Full saved run JSON</summary><Json value={run} /></details>
     <label htmlFor={`search-${golden}`}>Search questions, answers or judge reasoning</label><input id={`search-${golden}`} value={search} onChange={e => setSearch(e.target.value)} />
     {golden && <><label htmlFor="result-status">Result status</label><select id="result-status" value={status} onChange={e => setStatus(e.target.value)}>{['All', 'Failed', 'Passed'].map(item => <option key={item}>{item}</option>)}</select></>}
-    <p aria-live="polite">{loading ? 'Loading results…' : `Showing ${filtered.length} of ${rows.length} results`}</p>{filtered.map((row, index) => <details key={row.id ?? index}><summary>{golden ? (row.pass_fail ? 'Passed · ' : 'Failed · ') : ''}{row.question || row.text || row.id}</summary><Markdown>{row.answer_text || row.content || ''}</Markdown><Json value={row} /></details>)}
+    <p aria-live="polite">{loading ? 'Loading results…' : `Showing ${filtered.length} of ${rows.length} results`}</p>{filtered.map((row, index) => <details key={row.id ?? index}><summary>{golden ? (row.pass_fail ? 'Passed · ' : 'Failed · ') : ''}{row.question || row.text || row.id}</summary><Markdown>{row.answer_text || row.content || ''}</Markdown><PlanningDetails planning={row.agent_diagnostics?.planning}/><details><summary>Full result JSON</summary><Json value={row} /></details></details>)}
   </div>;
 }
 

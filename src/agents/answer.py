@@ -40,6 +40,7 @@ async def agent_answer(question, *, settings=None, history=None, public=False, e
         "assessments": state.get("assessments", []),
         "execution": agent.trace,
         "planner": agent.provider.usage,
+        "planning": agent.planning,
         "cost_incomplete": None in costs,
     }
     return RagAnswer(
