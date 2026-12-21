@@ -46,15 +46,22 @@ class Calculation(Args):
     percent: Decimal = Field(ge=0, le=100, max_digits=7, decimal_places=4)
 
 
+DISCOVERY_KEYWORD = r"^[A-Za-z0-9]{2,32}$"
+
+
 class Discovery(Args):
-    umbrella: str | None = Field(default=None, max_length=160)
-    level: Literal["component", "reference"] = "component"
-    terms: list[str] = Field(min_length=1, max_length=6)
+    umbrella: str | None = Field(default=None, max_length=160,
+        description="Exact parent scheme name or alias for a catalogue hierarchy lookup. Otherwise null.")
+    level: Literal["component", "reference"] = Field(default="component",
+        description="Choose reference for linked schemes, component for sub-schemes or general discovery.")
+    terms: list[str] = Field(min_length=1, max_length=6,
+        description='Use separate lowercase keywords such as ["urban","youth"]. All must match. '
+                    'Use ["all"] when umbrella is set. Put full scheme names and versions in umbrella or a policy query.')
 
     @field_validator("terms")
     @classmethod
     def valid(cls, terms):
-        if not all(re.fullmatch("[A-Za-z0-9]{2,32}", t) for t in terms):
+        if not all(re.fullmatch(DISCOVERY_KEYWORD, t) for t in terms):
             raise ValueError("Use individual keywords")
         return terms
 
@@ -185,9 +192,27 @@ async def retrieve_documents(args):
 
 
 TOOLS = {
-    "discover_schemes": Tool("Find candidate policy documents by same-page keywords.", Discovery, catalogue),
-    "calculate_benefit": Tool("Compute a supplied percentage of an INR amount.", Calculation, calculate),
-    "search_government_web": Tool("Search official Indian government domains for current notices.", Search, web, True),
-    "find_nearby_services": Tool("Find public service facilities near an Indian PIN.", Nearby, nearby, True),
-    "policy": Tool("Retrieve policy passages only. Choose top_k, strategy and rerank. Use exact source IDs and pages only when known.", RetrievalQuery, retrieve_documents),
+    "discover_schemes": Tool(
+        'Find candidate schemes across the catalogue by beneficiary, sector or location. '
+        'Example: schemes for urban youth uses terms ["urban","youth"] and umbrella null. '
+        'For an explicit catalogue relationship lookup, put the exact name in umbrella '
+        'and use terms ["all"]. Use policy for authoritative facts about a named scheme.',
+        Discovery, catalogue),
+    "calculate_benefit": Tool(
+        "Perform explicitly requested percentage arithmetic using a confirmed INR amount and rate. "
+        "Use policy to look up benefit rules, amounts, limits or rates.",
+        Calculation, calculate),
+    "search_government_web": Tool(
+        "Search official government sites only when the user explicitly requests a web search "
+        "or recent updates. Use policy for questions about supplied guidelines.",
+        Search, web, True),
+    "find_nearby_services": Tool(
+        "Locate a supported public facility near a six-digit Indian PIN supplied in this question. "
+        "Use only for explicit requests to find a physical service location.",
+        Nearby, nearby, True),
+    "policy": Tool(
+        "Retrieve source passages for factual, procedural and scenario questions about policies or schemes. "
+        "Use directly for a named scheme's objectives, verticals, components, eligibility, benefits and "
+        "application steps. Preserve the scheme name and version in the query.",
+        RetrievalQuery, retrieve_documents),
 }

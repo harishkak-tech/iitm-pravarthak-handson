@@ -479,6 +479,11 @@ def test_rejected_plan_diagnostics_are_sanitized_and_scoped(corpus, monkeypatch,
     monkeypatch.setenv("OPENAI_API_KEY", "offline")
     with audit.capture("Golden", question, "golden") as trace:
         result = asyncio.run(agent_answer(question, settings=cfg))
+    request = create.await_args.kwargs
+    prompt = request["messages"][0]["content"]
+    assert "start with policy" in prompt and "verticals" in prompt
+    assert "confirmed INR amount and rate" in prompt
+    assert question not in prompt
     diag = result.agent_diagnostics
     assert diag["status"] == "blocked" and not diag["execution"] and not diag["steps"]
     planning = diag["planning"]
@@ -507,3 +512,31 @@ def test_plan_preview_drops_unknown_keys_and_malformed_content():
     assert preview["proposals"][0]["arguments"] == {"query": "[withheld]"}
     assert preview["proposals"][1]["tool"] == "unrecognized"
     assert "hidden" not in json.dumps(preview)
+
+
+def test_discovery_constraints_match_planner_schema_and_preserve_versions():
+    import re
+    from pydantic import ValidationError
+    from src.agents.dynamic import plan_model, response_format
+    from src.agents.tools import Discovery, TOOLS
+
+    payload = dict(enabled_tools=list(TOOLS), remaining_calls=5, max_top_k=20)
+    schema = response_format(payload)["json_schema"]["schema"]
+    fields = schema["$defs"]["Discovery"]["properties"]
+    pattern = fields["terms"]["items"]["pattern"]
+    for term in ["PMAY-U", "PMAY-U 2.0", "four verticals of PMAY-U 2.0", "x", "x" * 33]:
+        assert not re.fullmatch(pattern, term)
+        with pytest.raises(ValidationError):
+            Discovery(terms=[term])
+    for term in ["urban", "youth", "all", "PMAY"]:
+        assert re.fullmatch(pattern, term)
+        assert Discovery(terms=[term]).terms == [term]
+
+    plan = plan_model(tuple(TOOLS)).model_validate({"steps": [
+        dict(policy=step("List verticals of PMAY-U 2.0", scheme="PMAY-U 2.0")["args"], confidence=.9),
+        dict(discover_schemes=dict(terms=["urban", "youth"], umbrella=None, level="component"), confidence=.8),
+        dict(discover_schemes=dict(terms=["all"], umbrella="PMAY-U 2.0", level="reference"), confidence=.8),
+    ]})
+    assert "PMAY-U 2.0" in plan.steps[0].policy.query
+    assert plan.steps[1].discover_schemes.terms == ["urban", "youth"]
+    assert plan.steps[2].discover_schemes.umbrella == "PMAY-U 2.0"

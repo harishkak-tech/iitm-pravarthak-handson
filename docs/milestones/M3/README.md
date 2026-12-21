@@ -124,6 +124,10 @@ A malformed assessment receives one retry when retries and budgets permit. The s
 
 For new agentic evaluations, false abstention counts evidence-based abstentions on answerable questions. Execution failures include blocked or escalated turns, citation rejection and unsafe outputs. They fail task success. Unanswered counts both failures and abstentions on answerable questions. Compare this combined rate when checking coverage against older runs. Saved KPI snapshots stay unchanged until explicitly recomputed.
 
+### Tool selection
+
+The planner uses policy retrieval directly for facts within a named scheme, including its verticals, eligibility rules and benefits. Keep the full name and version in the search query. Use scheme discovery for cross-scheme searches such as `["urban", "youth"]`. Each keyword must contain 2 to 32 ASCII letters or digits. For an explicit catalogue relationship lookup, pass the exact parent name in `umbrella`, select `component` or `reference`, and set `terms` to `["all"]`. The hierarchy lookup ignores the keywords. The assessment can request policy passages for facts missing from catalogue results.
+
 ### Inspect a rejected plan
 
 Open **Admin > Answer diagnostics** and select **Inspect** for the question. Agent chat also displays the proposal with the current response. The **Proposed plan** event lists enabled tools and the model's proposed steps before Pydantic validation. A **Planning failed** event shows the field path and validation code when available. For example, `steps.0.discover_schemes.terms` identifies the first proposed step. Check **TOOL_CALL** to establish which tools actually ran. An enabled tool alone is no evidence of a call.
