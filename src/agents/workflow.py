@@ -14,6 +14,7 @@ from .hitl import gate
 def workflow(agent):
     graph = StateGraph(State)
     graph.add_node("input_guard_and_plan", agent.prepare)
+    graph.add_node("replan", agent.replan)
     graph.add_node("review", agent.review)
     graph.add_node("approval_gate", gate)
     graph.add_node("execute", agent.execute)
@@ -26,6 +27,7 @@ def workflow(agent):
         return "review" if state["status"] == "running" else "output_guard"
 
     graph.add_conditional_edges("input_guard_and_plan", route)
+    graph.add_conditional_edges("replan", route)
     graph.add_edge("review", "approval_gate")
     graph.add_edge("approval_gate", "execute")
     def after_tool(state):
@@ -35,13 +37,16 @@ def workflow(agent):
         return route(state)
 
     def after_assessment(state):
+        if state["status"] == "replan":
+            return "replan"
         if state["status"]=="completed" and any(s.tool=="policy" for s in state["steps"]):
             return "synthesize"
         return route(state)
 
     graph.add_conditional_edges("execute", after_tool)
     graph.add_conditional_edges("assess_evidence", after_assessment)
-    graph.add_edge("synthesize","output_guard")
+    graph.add_conditional_edges("synthesize", lambda state:
+                                "replan" if state["status"] == "replan" else "output_guard")
     graph.add_edge("output_guard", END)
     serde = JsonPlusSerializer(allowed_msgpack_modules=[
         ("src.agents.planner", "Step"), ("src.agents.tools", "Result")])
@@ -61,6 +66,8 @@ async def run_graph(question, agent=None, approve=lambda request: False, emit=la
                 pending = update["__interrupt__"][0].value
             if "input_guard_and_plan" in update:
                 emit({"planner": update["input_guard_and_plan"].get("planner", "blocked"), "plan": [s.tool for s in update["input_guard_and_plan"]["steps"]]})
+            if "replan" in update:
+                emit({"planner": "replan", "status": update["replan"]["status"]})
             if "assess_evidence" in update:
                 assessment = update["assess_evidence"]
                 if assessment.get("assessments"):

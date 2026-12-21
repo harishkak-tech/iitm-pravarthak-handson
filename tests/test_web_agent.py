@@ -116,8 +116,9 @@ def test_model_controls_routing_even_for_legacy_client(client, monkeypatch):
     monkeypatch.setattr(web_agent.PlannerMeter, "__call__", choose)
     result = ask(client, str(uuid4()), "10% of 100", model=False, enabled=["policy"])
     assert seen[0]["enabled_tools"] == ["policy"]
-    assert result["status"] == "completed" and result["plan"] == ["policy"]
-    assert searches == ["Explain subsidy limits"]
+    assert result["status"] == "completed" and result["plan"] == ["policy", "policy"]
+    assert any(p.get("phase") == "replan" for p in seen)
+    assert searches == ["Explain subsidy limits", "10% of 100"]
 
 
 def test_planner_outage_never_runs_keyword_route(client, monkeypatch):

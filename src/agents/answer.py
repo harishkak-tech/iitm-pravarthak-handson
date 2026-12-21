@@ -28,7 +28,8 @@ async def agent_answer(question, *, settings=None, history=None, public=False, e
     final = state.get("final", {})
     calls = state["results"]
     hits = {h["chunk_id"]: h for result in calls for h in result.hits}
-    costs = [agent.provider.cost, final.get("cost", 0)] + [r.cost_usd for r in calls]
+    generations = [t for t in agent.trace if t["tool"] == "synthesis"]
+    costs = [agent.provider.cost] + [t["cost_usd"] for t in generations] + [r.cost_usd for r in calls]
     reason = final.get("reason", state["status"])
     audit.event("Turn outcome", status=state["status"], reason=reason, rounds=state.get("rounds", 0),
                 planner=agent.provider.usage, cost_incomplete=None in costs)
@@ -58,7 +59,7 @@ async def agent_answer(question, *, settings=None, history=None, public=False, e
                 + sum(a["retries"] for a in state.get("assessments", [])),
         cost_usd=sum(c for c in costs if c is not None),
         retrieval_seconds=sum(t["elapsed"] for t in agent.trace if t["tool"] == "policy"),
-        generation_seconds=final.get("elapsed", 0),
+        generation_seconds=sum(t["elapsed"] for t in generations),
         rag_seconds=perf_counter() - started,
         kb_version=agent.snapshot[1] if agent.snapshot else "",
         stage_intervals={f"{stage}:{i}": (start, end)

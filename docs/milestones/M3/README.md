@@ -91,7 +91,7 @@ See [ADR 0004](../../adr/0004-tool-architecture.md), [Week 18 measurements](../.
 
 ## Agent-controlled retrieval
 
-For a follow-up such as "Give me more details about these schemes", the planner uses recent history to identify the schemes. It proposes a separate query per scheme. The policy tool returns passages. The planner sees searches, source identifiers and text and can ask for more evidence. For instance, an initial semantic search might find a benefit but omit required documents. A second query can search for the document checklist by keyword on a specific page. The graph generates one answer from the combined evidence and checks citation IDs. Previous answers cannot supply evidence.
+For a follow-up such as "Give me more details about these schemes", the planner uses recent history to identify the schemes. It proposes a separate query per scheme. The policy tool returns passages. The assessor checks passage text and identifies gaps. The planner uses that feedback to choose new searches. For instance, an initial semantic search might find a benefit but omit required documents. A second query can search for the document checklist by keyword on a specific page. The graph generates one answer from the combined evidence and checks citation IDs. Previous answers cannot supply evidence.
 
 Every search specifies strategy (semantic, lexical BM25 or hybrid fusion), top_k and rerank. The agent selects 1 through `max_top_k` passages per search (default cap 20, configurable up to 40). Source and page are optional. With versioned Qdrant, the agent pins one published version per turn and loads text for BM25 when needed. The graph bypasses the semantic answer cache. A catalogue-only list, independent calculation or approved external lookup can finish without corpus generation.
 
@@ -118,7 +118,11 @@ Compare source coverage, groundedness, pass rate, latency, retries, calls and co
 
 ## Inspect a retrieval
 
-Planning and evidence assessment use separate strict JSON schemas. Use a planner model that supports structured outputs. Each plan step pairs an enabled tool with its typed arguments. An assessment returns `"sufficient"` or `"insufficient"` as its decision to stop. Otherwise its decision contains a `retrieve_more` list with at least one policy request, capped at five or the remaining call budget, whichever is smaller. The assessment trace records coverage and the number of requested searches. Duplicate suppression can reduce the number executed. Unsafe candidates are withheld individually before reranking. The trace records counts without the rejected text.
+Planning and evidence assessment use separate strict JSON schemas. An assessment can indicate sufficient coverage, flag an unsafe or unrelated request, or suggest follow-up searches. Later rounds can also report insufficient coverage. The graph returns gaps and proposed queries to the same planner. Only the planner selects the next policy calls. Each passes validation, duplicate suppression and the usual review path.
+
+If synthesis abstains for insufficient evidence or citation validation rejects the answer, the graph returns to the planner even after a positive assessment. The planner receives the original question, recent context, prior searches, passage IDs, missing information, failure reason and remaining budget. It can change the search terms, depth, strategy, reranking or HyDE. Recovery cannot invoke external tools. Unsafe output stops the turn. A duplicate-only plan or exhausted budget ends recovery.
+
+In **Retrieval traces**, look for **Replan**, **Proposed replan**, then a **Plan** with mode **replan** and the next tool call. **Replan stopped** records the stop reason. A successful turn can have multiple synthesis attempts. Their elapsed times and costs count toward the turn totals.
 
 A malformed assessment receives one retry when retries and budgets permit. The service log and Admin trace show the field paths and validation codes. If validation still fails, safe evidence can proceed through the usual synthesis and citation checks. Refusals, tool authorization failures and exhausted budgets do not trigger that fallback.
 

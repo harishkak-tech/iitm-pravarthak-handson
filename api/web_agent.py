@@ -184,7 +184,8 @@ async def execute_turn(owner, turn, payload):
         planner_cost = turn.agent.provider.cost if turn.agent.provider else 0
         if turn.agent.provider and turn.agent.provider.usage:
             turn.agent.trace.insert(0, dict(tool="planner", **turn.agent.provider.usage))
-        prices = [planner_cost, result.get("final",{}).get("cost",0), *(r.cost_usd for r in calls)]
+        prices = [planner_cost, *(t["cost_usd"] for t in turn.agent.trace if t["tool"] == "synthesis"),
+                  *(r.cost_usd for r in calls)]
         cost = None if None in prices else sum(prices)
         rid = str(uuid4())
         with closing(database()) as db, db:

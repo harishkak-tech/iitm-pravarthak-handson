@@ -56,6 +56,8 @@ def test_graph_changes_strategy_after_observing_passages(corpus,monkeypatch):
         return hits
 
     async def planner(payload):
+        if payload.get("phase") == "replan":
+            return [step("proof",page=2,source="jobs.txt",rerank=True)]
         questions.append(payload)
         if len(questions)==1:
             return [step("What are the benefits?", "semantic", 12)]
@@ -101,9 +103,13 @@ def test_replanning_limits_and_no_evidence(corpus,mode):
     if mode=="disabled":
         assert not state["results"] and state["status"]=="blocked"
         return
-    assert len(state["results"])==1
+    assert len(state["results"]) == (2 if mode == "duplicate" else 1)
     if mode=="external":
         assert state["status"]=="blocked"
+    elif mode in ("round_limit", "call_limit"):
+        assert state["status"] == "escalated"
+        assert state["final"]["reason"] == "recovery_incomplete"
+        assert state["answer"] != "I don't know."
     else:
         assert state["final"]["reason"]=="evidence_insufficient"
         assert state["answer"]=="I don't know."
@@ -253,6 +259,8 @@ def test_empty_result_can_trigger_hybrid_retry(corpus, monkeypatch):
     async def planner(payload):
         if not payload.get("phase"):
             return [step("absentterm")]
+        if payload.get("phase") == "replan":
+            return [step("training", strategy="hybrid", top_k=3)]
         if len(payload["searches"]) == 1:
             assert not payload["evidence"]
             return [step("training", strategy="hybrid", top_k=3)]
@@ -433,6 +441,8 @@ def test_assessment_bounds_and_follow_up(corpus, mode):
     async def planner(payload):
         if not payload.get("phase"):
             return [step("unknownterm" if mode == "no_evidence" else "Youth")]
+        if payload.get("phase") == "replan":
+            return [step("proof", top_k=2)]
         attempts.append(payload)
         if mode == "budget":
             planner.cost = .01
@@ -551,7 +561,7 @@ def test_assessment_schema_binds_searches_to_decision():
     assert schema["additionalProperties"] is False
     assert set(schema["properties"]) == {"decision", "missing_information"}
     stop, search = schema["properties"]["decision"]["anyOf"]
-    assert set(stop["enum"]) == {"sufficient", "insufficient"}
+    assert set(stop["enum"]) == {"sufficient", "insufficient", "unsafe_or_out_of_scope"}
     assert search["$ref"] == "#/$defs/RetrieveMore"
     requests = schema["$defs"]["RetrieveMore"]["properties"]["retrieve_more"]
     assert (requests["minItems"], requests["maxItems"]) == (1, 2)
@@ -640,6 +650,8 @@ def test_selective_hyde_on_followup_with_cost_and_trace(corpus, monkeypatch):
         assert draft not in json.dumps(payload)
         if not payload.get("phase"):
             return [step(query, "hybrid", use_hyde=False)]
+        if payload.get("phase") == "replan":
+            return [step(query, "hybrid", use_hyde=True)]
         if len(payload["searches"]) == 1:
             req = dict(args=step(query, "hybrid", use_hyde=True)["args"], confidence=.3)
             return EvidenceAssessment(decision={"retrieve_more":[req]}, missing_information=["eligibility"])
@@ -748,6 +760,9 @@ def test_custom_prompts_reach_only_their_model_stage(corpus, monkeypatch):
     assert draft[0] == {"role": "system", "content": "Custom draft"}
     assert draft[1] == {"role": "user", "content": "training"}
     assert "Custom answer" in answer[0]["content"]
+    assert "only part of the question" in answer[0]["content"]
+    assert "If unsupported say" not in answer[0]["content"]
+    assert "table heading" in check[0]["content"]
 
 
 def test_original_question_rescues_compound_after_generic_rewrite(corpus, monkeypatch):
@@ -793,6 +808,13 @@ def test_recovery_contract_only_until_second_round(corpus):
     async def planner(payload):
         if not payload.get("phase"):
             return [step("Youth")]
+        if payload.get("phase") == "replan":
+            if payload["reason"] == "assessment_insufficient":
+                assert payload["missing_information"] == ["date"]
+                return [step("proof")]  # Duplicate cannot run again.
+            assert payload["suggestions"][0]["query"] == "documents"
+            assert payload["missing_information"] == ["proof"]
+            return [step("proof")]
         rounds.append(payload["round"])
         schema = response_format(payload)["json_schema"]["schema"]
         options = schema["properties"]["decision"]["anyOf"][0]["enum"]
@@ -801,7 +823,7 @@ def test_recovery_contract_only_until_second_round(corpus):
             assert "insufficient" not in options
             with pytest.raises(ValidationError):
                 model(decision="insufficient", missing_information=["proof"])
-            return model(decision={"retrieve_more": [dict(args=step("proof")["args"], confidence=.9)]},
+            return model(decision={"retrieve_more": [dict(args=step("documents")["args"], confidence=.9)]},
                          missing_information=["proof"])
         assert "insufficient" in options
         return model(decision="insufficient", missing_information=["date"])
@@ -810,3 +832,117 @@ def test_recovery_contract_only_until_second_round(corpus):
     assert rounds == [1, 2]
     assert [s.args["query"] for s in state["steps"]] == ["Youth", "proof"]
     assert state["final"]["reason"] == "evidence_insufficient"
+
+
+def test_false_sufficient_pm_kisan_returns_to_same_planner(corpus, monkeypatch):
+    """Replay the observed sufficient -> abstention sequence with offline responses."""
+    from unittest.mock import AsyncMock, MagicMock
+    import openai
+    from src import retrieval_trace as audit
+    from src.agents.answer import agent_answer
+
+    cfg, _ = corpus
+    cfg.use_fake = False
+    question = "Are institutional landholders eligible under the PM-KISAN guidelines?"
+    initial = step("PM-KISAN eligibility for institutional landholders", "hybrid", 8, True)
+    recovery = step("Institutional land holders exclusions", "lexical", 20)
+    source = "01_PM-KISAN-Revised-Guidelines.txt"
+    general = source + "#page-5-chunk-4"
+    exclusion = source + "#page-2-chunk-3"
+    chunk = p.Chunk(exclusion, source, "All Institutional Land holders are excluded.", None, {})
+    monkeypatch.setattr(p, "load_published_qdrant_index", lambda _: ([chunk], "kb"))
+    monkeypatch.setattr(p, "retrieve", lambda *a, **kw: [
+        dict(chunk_id=general, source=source, text="All exclusions are applicable.")])
+    # Simulate a reranker dropping the exclusion from the first search.
+    monkeypatch.setattr(p, "rerank_with_cross_encoder", lambda q, hits, **kw: hits[:1])
+
+    def response(body):
+        return SimpleNamespace(usage=SimpleNamespace(prompt_tokens=100, completion_tokens=10),
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(body)), finish_reason="stop")])
+    sufficient = response(dict(decision="sufficient", missing_information=[]))
+    create = AsyncMock(side_effect=[
+        response(dict(steps=[dict(policy=initial["args"], confidence=.9)])), sufficient,
+        response(dict(steps=[dict(policy=recovery["args"], confidence=.9)])), sufficient])
+    client = MagicMock()
+    client.return_value.__aenter__.return_value.chat.completions.create = create
+    monkeypatch.setattr(openai, "AsyncOpenAI", client)
+    monkeypatch.setenv("OPENAI_API_KEY", "offline")
+    monkeypatch.setenv("M3_PLANNER_MODEL", "gpt-4o-mini")
+    generate = AsyncMock(side_effect=[
+        dict(content="I don't know.", reason="evidence_insufficient", sources=[], cost=.01, elapsed=.5),
+        dict(content=f"No [{exclusion}]", reason="answered", sources=[exclusion], cost=.02, elapsed=.8)])
+    monkeypatch.setattr(retrieval, "synthesize", generate)
+    with audit.capture("Golden", question) as trace:
+        answer = asyncio.run(agent_answer(question, settings=cfg))
+    assert answer.sources == [exclusion] and answer.reason == "answered"
+    assert answer.generation_seconds == pytest.approx(1.3)
+    assert answer.cost_usd == pytest.approx(.03 + answer.agent_diagnostics["planner"]["cost_usd"])
+    assert answer.agent_diagnostics["rounds"] == 2
+    assert answer.agent_diagnostics["planning"]["proposals"][0]["arguments"]["top_k"] == 8
+    assert [e["stage"] for e in trace["events"] if e["stage"] in ("Replan", "Synthesis")] == [
+        "Synthesis", "Replan", "Synthesis"]
+    retry = create.await_args_list[2].kwargs
+    assert retry["messages"][0]["content"].startswith(cfg.agent.planner_system_prompt)
+    payload = json.loads(retry["messages"][1]["content"])
+    assert payload["phase"] == "replan" and payload["reason"] == "evidence_insufficient"
+    assert payload["question"] == question and payload["enabled_tools"] == ["policy"]
+    assert payload["searches"][0]["passage_ids"] == [general]
+    assert payload["remaining_calls"] <= cfg.agent.max_calls - 1
+    assert {h["chunk_id"] for h in answer.evidence} == {general, exclusion}
+
+
+@pytest.mark.parametrize("case", ["duplicate", "limit", "unsafe", "external", "cost"])
+def test_synthesis_recovery_stops_safely(corpus, monkeypatch, case):
+    cfg, _ = corpus
+    if case == "limit":
+        cfg.agent.max_rounds = 1
+    if case == "cost":
+        cfg.agent.max_cost_usd = .01
+    phases = []
+    async def planner(payload):
+        phases.append(payload.get("phase"))
+        if payload.get("phase") == "assess":
+            return []
+        if payload.get("phase") == "replan" and case == "external":
+            return [dict(tool="search_government_web", args={"query":"latest training"}, confidence=1)]
+        return [step("training")]
+    async def generate(*args):
+        return dict(content="I don't know.", reason="unsafe_output" if case == "unsafe" else "citation_rejected",
+                    sources=[], cost=.01, elapsed=.2)
+    monkeypatch.setattr(retrieval, "synthesize", generate)
+    state = asyncio.run(run_graph("Latest training?", Agent(settings=cfg, provider=planner)))
+    assert len(state["results"]) == state["rounds"] == (2 if case == "duplicate" else 1)
+    assert ("replan" in phases) == (case in ("duplicate", "external"))
+    assert state["status"] == {"external":"blocked", "limit":"escalated", "cost":"escalated"}.get(case, "completed")
+    assert not state["final"]["sources"]
+
+
+@pytest.mark.parametrize("empty_plan", [True, False])
+@pytest.mark.parametrize("has_proof", [True, False])
+def test_abstention_requires_executed_follow_up(corpus, monkeypatch, empty_plan, has_proof):
+    cfg, _ = corpus
+    events = []
+    async def planner(payload):
+        phase = payload.get("phase")
+        if phase == "assess":
+            return []
+        if phase == "replan":
+            events.append("replan")
+            if empty_plan:
+                return []
+        return [step("training", page=1)]
+
+    async def generate(question, searches, evidence, settings):
+        events.append(tuple(searches))
+        proof = next((h for h in evidence if "residence" in h["text"]), None)
+        if proof:
+            return dict(content="Bring proof of residence.", reason="answered",
+                        sources=[proof["chunk_id"]], cost=0, elapsed=.1)
+        return dict(content="I don't know.", reason="evidence_insufficient", sources=[], cost=0, elapsed=.1)
+
+    monkeypatch.setattr(retrieval, "synthesize", generate)
+    question = "proof of residence" if has_proof else "unknownterm"
+    state = asyncio.run(run_graph(question, Agent(settings=cfg, provider=planner)))
+    assert events[:3] == [("training",), "replan", ("training", question)]
+    assert len(state["results"]) == 2
+    assert state["answer"] == ("Bring proof of residence." if has_proof else "I don't know.")

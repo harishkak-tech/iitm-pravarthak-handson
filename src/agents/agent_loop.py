@@ -30,6 +30,7 @@ class State(TypedDict, total=False):
     rounds: int
     final: dict
     assessments: list[dict]
+    suggestions: list[dict]
     answer: str
 
 
@@ -269,11 +270,13 @@ class Agent:
                     details.update(coverage="retrieve_more" if requests else raw.decision,
                                    requested_searches=len(requests),
                                    missing_information=[audit.clean(x) for x in raw.missing_information])
-                    if raw.decision in ("insufficient", "unsafe_or_out_of_scope"):
+                    if raw.decision == "insufficient":
+                        return {**decision("insufficient", passages=len(evidence)),
+                                "status": "replan", "suggestions": []}
+                    if raw.decision == "unsafe_or_out_of_scope":
                         result = decision("insufficient", passages=len(evidence))
-                        if not any(s.tool == "policy" for s in steps):
-                            result.update(answer="I don't know.",
-                                          final={"reason":"evidence_insufficient", "sources":[]})
+                        result.update(answer="I can only answer supported policy questions.",
+                                      final={"reason":"unsafe_or_out_of_scope", "sources":[]})
                         return result
                     raw = [dict(tool="policy", **r.model_dump(exclude_none=True))
                            for r in requests]
@@ -281,7 +284,6 @@ class Agent:
                         isinstance(x, dict) and x.get("tool") != "policy" for x in raw):
                     raise ValueError("Only policy searches allowed")
                 extra = validate(raw, state["question"], state["context"]) if raw != [] else []
-                extra = self.bounded(extra, steps)
                 break
             except Exception as exc:
                 fields = validation_fields(exc)
@@ -299,18 +301,96 @@ class Agent:
                 return {**decision("blocked", passages=len(evidence)), "status":"blocked",
                         "answer":"Evidence assessment failed. Please retry."}
         if not extra:
-            return decision("duplicate stopped" if raw else "finalize", passages=len(evidence))
-        audit.plan(extra,"reflection")
-        return {**decision("retrieve", passages=len(evidence)), "steps":steps+extra,
-                "rounds":state["rounds"]+1, "status":"running"}
+            if not evidence and payload["searches"] and not any(r.quarantined for r in state["results"]):
+                return {**decision("empty evidence", passages=0), "status":"replan", "suggestions":[]}
+            return decision("finalize", passages=len(evidence))
+        return {**decision("retrieve", passages=len(evidence)), "status":"replan",
+                "suggestions":[step.args for step in extra]}
+
+    async def replan(self, state):
+        """Call the same planner without resetting the turn, deadline or evidence."""
+        previous = state["steps"]
+        remaining = self.limits.max_calls - len(previous)
+        assessment = state["assessments"][-1]
+        final = state.get("final") or {}
+        reason = final.get("reason", "assessment_" + assessment["decision"])
+        # Only completed searches in separate rounds count as a retry.
+        retried = state["rounds"] > 1 and sum(
+            s.tool == "policy" and not r.error for s, r in zip(previous, state["results"])
+        ) >= 2
+
+        def stop(outcome, error=None):
+            audit.agent_event("Replan stopped", self.log_context, outcome=outcome, error=error)
+            if error:
+                return {"status":"blocked", "answer":"Retrieval replanning failed. Please retry.",
+                        "final":{"reason":"replan_failed", "sources":[]}}
+            if not retried:
+                return {"status":"escalated", "answer":"I couldn't complete a follow-up search. Please retry.",
+                        "final":{"reason":"recovery_incomplete", "sources":[]}}
+            return {"status":"completed", "answer": "I don't know.",
+                    "final":final or {"reason":"evidence_insufficient", "sources":[]}}
+
+        if ("policy" not in self.tools or remaining <= 0 or
+                state["rounds"] >= self.limits.max_rounds or self.exhausted()):
+            return stop("limit")
+        payload = dict(
+            phase="replan", question=state["question"], summary=state["context"],
+            history=state["history"], enabled_tools=["policy"], round=state["rounds"]+1,
+            remaining_calls=min(remaining, 5), remaining_rounds=self.limits.max_rounds-state["rounds"],
+            remaining_seconds=round(self.remaining(), 2), max_top_k=self.limits.max_top_k,
+            hyde_available=self.hyde_available, reason=reason,
+            evidence_ids=[audit.clean(h["chunk_id"]) for h in
+                          retrieval.collect(state["results"], self.limits.evidence_chars)],
+            missing_information=assessment.get("missing_information", []),
+            suggestions=state.get("suggestions", []),
+            searches=[dict(args=s.args, passage_ids=[audit.clean(h["chunk_id"]) for h in r.hits],
+                           hyde_used=r.hyde.get("used", False))
+                      for s,r in zip(previous, state["results"]) if s.tool == "policy"])
+        audit.agent_event("Replan", self.log_context, reason=reason, round=payload["round"],
+                          remaining_calls=remaining, remaining_rounds=payload["remaining_rounds"])
+        try:
+            raw = await asyncio.wait_for(self.provider(payload), self.remaining())
+            proposed = [] if raw == [] else validate(raw, state["question"], state["context"])
+            if any(step.tool != "policy" for step in proposed):
+                raise ValueError("Recovery only allows policy searches")
+            extra = self.bounded(proposed, previous)
+            if not extra and not retried:
+                # A duplicate or empty plan is not a search. Prefer the assessor's
+                # targeted suggestion, then try unfiltered original wording.
+                candidates = list(payload["suggestions"])
+                for strategy in ("lexical", "hybrid"):
+                    candidates.append(dict(query=state["question"], strategy=strategy,
+                                           rerank=False, top_k=self.limits.max_top_k))
+                for args in candidates:
+                    query = args["query"]
+                    if len(query.strip()) < 2:
+                        continue
+                    fallback = dict(tool="policy", confidence=1., args=args)
+                    extra = self.bounded(validate([fallback], state["question"], state["context"]), previous)
+                    if extra:
+                        break
+        except Exception as exc:
+            return stop("failed", type(exc).__name__)
+        if not extra:
+            return stop("duplicate")
+        if self.exhausted():
+            return stop("limit")
+        audit.plan(extra, "replan")
+        update = {"status":"running", "steps":previous+extra, "rounds":state["rounds"]+1,
+                  "suggestions":[]}
+        if final:
+            update.update(answer="", final={})
+        return update
 
     async def synthesize(self, state):
         evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
         queries = [s.args["query"] for s in state["steps"] if s.tool=="policy"]
         if not evidence and not any(r.hits for r in state["results"]) and any(r.quarantined for r in state["results"]):
             return {"status":"blocked", "answer":"No safe passages available."}
+        if state["assessments"][-1].get("coverage") == "unsafe_or_out_of_scope":
+            return {}
         if not evidence or state["assessments"][-1]["decision"] == "insufficient":
-            return {"answer":"I don't know.", "final":{"reason":"evidence_insufficient","sources":[]}}
+            return {"status":"replan", "final":{"reason":"evidence_insufficient","sources":[]}}
         if self.exhausted():
             return {"status":"escalated", "answer":"Execution budget exhausted before synthesis."}
         try:
@@ -327,7 +407,12 @@ class Agent:
         audit.agent_event("Synthesis", self.log_context, outcome=final["reason"],cost_usd=final["cost"],
                     evidence=[audit.clean(h["chunk_id"]) for h in evidence],
                     citations=[audit.clean(ref) for ref in final["sources"]])
-        return {"answer":final["content"],"final":final}
+        result = {"answer":final["content"], "final":final}
+        if final["reason"] == "unsafe_output":
+            result["answer"] = "Unsafe output withheld."
+        if final["reason"] in ("evidence_insufficient", "citation_rejected"):
+            result["status"] = "replan"
+        return result
 
     @staticmethod
     def finish(state):

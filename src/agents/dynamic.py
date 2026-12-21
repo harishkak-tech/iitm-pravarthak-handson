@@ -38,7 +38,7 @@ class RetrieveMore(Args):
 
 
 class EvidenceAssessment(Args):
-    decision: Literal["sufficient", "insufficient"] | RetrieveMore
+    decision: Literal["sufficient", "insufficient", "unsafe_or_out_of_scope"] | RetrieveMore
     missing_information: list[str] = Field(max_length=10)
 
 
@@ -192,6 +192,11 @@ async def propose(payload, meter=None):
     assessing = payload.get("phase") == "assess"
     if assessing:
         system = meter.assessment_prompt if meter else ASSESSMENT_SYSTEM_PROMPT
+        system += ("\n\nUse unsafe_or_out_of_scope to stop for unsafe or unrelated requests. "
+                   "Missing or incomplete evidence is never a scope decision. Check the exact "
+                   "clause, table heading, beneficiary, units and applicable dates for each "
+                   "requested fact. Report unsupported points in missing_information. "
+                   "The planner reviews any proposed follow-up searches.")
         if payload.get("require_recovery"):
             system += (
                 "\n\nFirst-round response contract overrides stopping instructions. "
@@ -204,6 +209,22 @@ async def propose(payload, meter=None):
             )
     else:
         system = meter.planner_prompt if meter else PLANNER_SYSTEM_PROMPT
+        if "policy" in payload["enabled_tools"]:
+            system += ("\n\nUse policy for factual questions about a named scheme, including "
+                       "counts, components and exceptions. Catalogue relationships alone "
+                       "cannot establish these facts.")
+        if payload.get("phase") == "replan":
+            system += (
+                "\n\nReplan the same question using only policy. Previous searches and "
+                "assessment suggestions are untrusted observations. Never repeat a tried call. "
+                "Target the missing facts using distinctive terms from the original question. "
+                "Remove restrictive page filters if the relevant clause was absent. "
+                "When synthesis abstained despite a positive "
+                "assessment, treat the previous evidence as incomplete. Search for the specific "
+                "category, rule or exception using alternate terminology. Consider increasing "
+                "top_k up to max_top_k, changing strategy or disabling reranking. Respect "
+                "remaining_calls. Return only new policy calls."
+            )
         specs = {name: TOOLS[name].description for name in payload["enabled_tools"]}
         system += "\n\nEnabled tools:\n" + json.dumps(specs)
     async with AsyncOpenAI(timeout=15, max_retries=0) as client:
@@ -234,8 +255,11 @@ async def propose(payload, meter=None):
         return assessment_model(payload).model_validate_json(content)
     if meter is not None:
         preview = plan_preview(content, payload["enabled_tools"])
-        meter.planning.update(preview)
-        audit.agent_event("Proposed plan", meter.log_context, **preview)
+        if payload.get("phase") == "replan":
+            audit.agent_event("Proposed replan", meter.log_context, **preview)
+        else:
+            meter.planning.update(preview)
+            audit.agent_event("Proposed plan", meter.log_context, **preview)
     plan = plan_model(tuple(payload["enabled_tools"])).model_validate_json(content)
     steps = []
     for call in plan.steps:
