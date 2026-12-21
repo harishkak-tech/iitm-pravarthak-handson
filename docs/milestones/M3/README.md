@@ -124,6 +124,8 @@ A malformed assessment receives one retry when retries and budgets permit. The s
 
 For new agentic evaluations, false abstention counts evidence-based abstentions on answerable questions. Execution failures include blocked or escalated turns, citation rejection and unsafe outputs. They fail task success. Unanswered counts both failures and abstentions on answerable questions. Compare this combined rate when checking coverage against older runs. Saved KPI snapshots stay unchanged until explicitly recomputed.
 
+The planner and evidence assessor use the same suggested search depths. A simple lookup starts at 3–5 passages, eligibility or benefits at 5–8, multi-part questions at 8–12 and cross-policy comparisons at 12–20. The model can adjust these ranges within the configured cap. Follow-up searches target only missing facts. Each search in a split comparison is sized independently.
+
 ### Tool selection
 
 The planner uses policy retrieval directly for facts within a named scheme, including its verticals, eligibility rules and benefits. Keep the full name and version in the search query. Use scheme discovery for cross-scheme searches such as `["urban", "youth"]`. Each keyword must contain 2 to 32 ASCII letters or digits. For an explicit catalogue relationship lookup, pass the exact parent name in `umbrella`, select `component` or `reference`, and set `terms` to `["all"]`. The hierarchy lookup ignores the keywords. The assessment can request policy passages for facts missing from catalogue results.

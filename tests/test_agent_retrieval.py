@@ -336,6 +336,8 @@ def test_cpgrams_structured_assessment(corpus, monkeypatch, second, decision):
 
         async def create(self, **kwargs):
             calls.append(kwargs)
+            prompt = kwargs["messages"][0]["content"]
+            assert all(band in prompt for band in ("3-5", "5-8", "8-12", "12-20"))
             fmt = kwargs["response_format"]
             assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"]
             schema = fmt["json_schema"]["schema"]
