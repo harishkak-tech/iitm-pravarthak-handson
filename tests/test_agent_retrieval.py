@@ -340,7 +340,7 @@ def test_cpgrams_structured_assessment(corpus, monkeypatch, second, decision):
         async def create(self, **kwargs):
             calls.append(kwargs)
             prompt = kwargs["messages"][0]["content"]
-            assert all(band in prompt for band in ("3-5", "5-8", "8-12", "12-20"))
+            assert all(band in prompt for band in ("5-8", "8-20"))
             fmt = kwargs["response_format"]
             assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"]
             schema = fmt["json_schema"]["schema"]
@@ -491,8 +491,12 @@ def test_rejected_plan_diagnostics_are_sanitized_and_scoped(corpus, monkeypatch,
         result = asyncio.run(agent_answer(question, settings=cfg))
     request = create.await_args.kwargs
     prompt = request["messages"][0]["content"]
-    assert "start with policy" in prompt and "verticals" in prompt
-    assert "confirmed INR amount and rate" in prompt
+    instructions, descriptions = prompt.split("\n\nEnabled tools:\n")
+    assert "verticals" not in instructions and "discover_schemes" not in instructions
+    specs = json.loads(descriptions)
+    assert all(term in specs["policy"] for term in ("verticals", "counts", "exceptions"))
+    assert "catalogue" in specs["discover_schemes"]
+    assert "confirmed INR amount and rate" in specs["calculate_benefit"]
     assert question not in prompt
     diag = result.agent_diagnostics
     assert diag["status"] == "blocked" and not diag["execution"] and not diag["steps"]

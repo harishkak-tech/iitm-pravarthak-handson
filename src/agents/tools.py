@@ -199,15 +199,16 @@ TOOLS = {
         'Find candidate schemes across the catalogue by beneficiary, sector or location. '
         'Example: schemes for urban youth uses terms ["urban","youth"] and umbrella null. '
         'For an explicit catalogue relationship lookup, put the exact name in umbrella '
-        'and use terms ["all"]. Use policy for authoritative facts about a named scheme.',
+        'and use terms ["all"]. Catalogue relationships alone cannot establish policy facts '
+        'such as eligibility, counts or exceptions.',
         Discovery, catalogue),
     "calculate_benefit": Tool(
         "Perform explicitly requested percentage arithmetic using a confirmed INR amount and rate. "
-        "Use policy to look up benefit rules, amounts, limits or rates.",
+        "Dates, counts and scheme versions alone do not request a calculation.",
         Calculation, calculate),
     "search_government_web": Tool(
         "Search official government sites only when the user explicitly requests a web search "
-        "or recent updates. Use policy for questions about supplied guidelines.",
+        "or recent updates. Exclude requests limited to supplied guidelines.",
         Search, web, True),
     "find_nearby_services": Tool(
         "Locate a supported public facility near a six-digit Indian PIN supplied in this question. "
@@ -215,7 +216,9 @@ TOOLS = {
         Nearby, nearby, True),
     "policy": Tool(
         "Retrieve source passages for factual, procedural and scenario questions about policies or schemes. "
-        "Use directly for a named scheme's objectives, verticals, components, eligibility, benefits and "
-        "application steps. Preserve the scheme name and version in the query.",
+        "Start here for a named scheme or supplied document, including comparisons, counts, verticals, "
+        "components, objectives, eligibility, exclusions, exceptions, benefits, rates and procedures. "
+        "Preserve the scheme name and version. Only use exact known source or page filters. "
+        "Leave unused filters null.",
         RetrievalQuery, retrieve_documents),
 }

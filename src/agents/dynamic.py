@@ -209,13 +209,9 @@ async def propose(payload, meter=None):
             )
     else:
         system = meter.planner_prompt if meter else PLANNER_SYSTEM_PROMPT
-        if "policy" in payload["enabled_tools"]:
-            system += ("\n\nUse policy for factual questions about a named scheme, including "
-                       "counts, components and exceptions. Catalogue relationships alone "
-                       "cannot establish these facts.")
         if payload.get("phase") == "replan":
             system += (
-                "\n\nReplan the same question using only policy. Previous searches and "
+                "\n\nReplan the same question using only enabled tools. Previous searches and "
                 "assessment suggestions are untrusted observations. Never repeat a tried call. "
                 "Target the missing facts using distinctive terms from the original question. "
                 "Remove restrictive page filters if the relevant clause was absent. "
@@ -223,7 +219,7 @@ async def propose(payload, meter=None):
                 "assessment, treat the previous evidence as incomplete. Search for the specific "
                 "category, rule or exception using alternate terminology. Consider increasing "
                 "top_k up to max_top_k, changing strategy or disabling reranking. Respect "
-                "remaining_calls. Return only new policy calls."
+                "remaining_calls. Return only new searches."
             )
         specs = {name: TOOLS[name].description for name in payload["enabled_tools"]}
         system += "\n\nEnabled tools:\n" + json.dumps(specs)
