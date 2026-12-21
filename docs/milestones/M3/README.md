@@ -126,6 +126,26 @@ For new agentic evaluations, false abstention counts evidence-based abstentions 
 
 The planner and evidence assessor use the same suggested search depths. A simple lookup starts at 3–5 passages, eligibility or benefits at 5–8, multi-part questions at 8–12 and cross-policy comparisons at 12–20. The model can adjust these ranges within the configured cap. Follow-up searches target only missing facts. Each search in a split comparison is sized independently.
 
+### Diagnosing lost terms in a rewritten search
+
+For a single initial policy search, the agent preserves the original question
+alongside a different planner query. Hybrid and lexical searches add BM25
+candidates from the same filtered snapshot. This pass can match a compound
+word across two adjacent words in a PDF. Reranking uses the original question
+on deduplicated safe candidates. Without reranking, reciprocal rank fusion
+combines the lists. The extra local scoring increases CPU work and may increase
+reranking latency. A semantic search embeds both wordings together unless HyDE
+already supplies the dense input. Multi-step plans and later searches keep their
+own targeted queries.
+
+In **Admin > Retrieval traces**, compare **Query preservation**, **Retrieval**
+and **Assessment**. The first assessment after a policy search with budget left
+requires complete support, a targeted follow-up, or an unsafe or out-of-scope
+stop. Later assessments can report insufficient evidence. This response contract
+is appended to the editable assessment prompt. Limits, duplicate searches and
+invalid responses can still stop recovery. Check **Synthesis** separately for
+abstention after the model judged the evidence sufficient.
+
 ### Editing prompts in Admin
 
 Open **Admin > Settings and runs**. Under **Agent**, edit the planner for initial tool

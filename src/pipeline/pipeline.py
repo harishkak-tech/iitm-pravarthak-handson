@@ -557,6 +557,7 @@ def bm25_scores(
     *,
     k1: float = 1.5,
     b: float = 0.75,
+    match_compounds: bool = False,
 ) -> list[float]:
     """Return BM25 scores for each chunk, preserving index order."""
     query_terms = _tokenize(query)
@@ -564,6 +565,15 @@ def bm25_scores(
         return [0.0] * len(index)
 
     document_terms = [_tokenize(chunk.text) for chunk in index]
+    if match_compounds:
+        # Credit an exact query token when its two parts occur consecutively in a PDF.
+        # Avoid expanding into unrelated individual words elsewhere in the document.
+        pairs = {(word[:i], word[i:]): word for word in query_terms
+                 if word.isalpha() and 6 <= len(word) <= 64 for i in range(3, len(word) - 2)}
+        if pairs:
+            for terms in document_terms:
+                joined = [pairs[pair] for pair in zip(terms, terms[1:]) if pair in pairs]
+                terms.extend(joined)
     document_frequency = Counter(
         term for terms in document_terms for term in set(terms)
     )

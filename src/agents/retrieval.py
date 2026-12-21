@@ -26,7 +26,16 @@ def load_index(rag, strategy):
                     {**c.metadata, "kb_version": version}) for c in chunks], version
 
 
-def ranked(args, rag, snapshot, *, stats=None, dense_query=None):
+def lexical_hits(query, subset, limit, *, match_compounds=False):
+    from src.pipeline import pipeline as p
+    scores = p.bm25_scores(query, subset, match_compounds=match_compounds) if subset else []
+    ranked_chunks = sorted(zip(scores, subset), key=lambda pair: pair[0], reverse=True)
+    return [dict(chunk_id=c.chunk_id, source=c.source, metadata=c.metadata,
+                 text=c.text, score=float(score), bm25_score=float(score))
+            for score, c in ranked_chunks[:limit] if score > 0]
+
+
+def ranked(args, rag, snapshot, *, stats=None, dense_query=None, original=None):
     from src.pipeline import pipeline as p
     index, version = snapshot
     settings = rag.retrieval
@@ -42,17 +51,37 @@ def ranked(args, rag, snapshot, *, stats=None, dense_query=None):
             filters[key] = value
     k = args.top_k
     candidates = max(k, settings.rerank_candidate_k) if args.rerank else k
+    if original and p._tokenize(original) == p._tokenize(args.query):
+        original = None
     if args.strategy == "lexical":
         subset = p._filter_index_by_metadata(index, filters)
-        scores = p.bm25_scores(args.query, subset) if subset else []
-        ranked_chunks = sorted(zip(scores, subset), key=lambda pair: pair[0], reverse=True)
-        hits = [dict(chunk_id=c.chunk_id, source=c.source, metadata=c.metadata,
-                     text=c.text, score=float(score), bm25_score=float(score))
-                for score,c in ranked_chunks[:candidates] if score > 0]
+        hits = lexical_hits(args.query, subset, candidates)
     else:
+        if original and not dense_query and args.strategy == "semantic":
+            dense_query = f"{original}\n{args.query}"
         hits = p.retrieve(args.query, index, k=candidates, use_qdrant=settings.use_qdrant,
                           strategy=args.strategy, rrf_k=settings.rrf_k, collection_name=rag.collection_name(),
                           rag_settings=rag, metadata_filters=filters, dense_query=dense_query)
+    if original:
+        added = 0
+        if args.strategy != "semantic" and index:
+            if args.strategy != "lexical":
+                subset = p._filter_index_by_metadata(index, filters)
+            alternate = lexical_hits(original, subset, candidates, match_compounds=True)
+            # Preserve the existing hit metadata on overlap. Only compare ranks across scorers.
+            unique = {h["chunk_id"]: h for h in hits}
+            before = len(unique)
+            for hit in alternate:
+                unique.setdefault(hit["chunk_id"], hit)
+            added = len(unique) - before
+            if not args.rerank:
+                scores = p.rrf_fuse([[h["chunk_id"] for h in group] for group in (hits, alternate)],
+                                    rrf_k=settings.rrf_k)
+                hits = [dict(unique[key], score=scores[key]) for key in sorted(scores, key=scores.get, reverse=True)]
+            else:
+                hits = list(unique.values())
+        audit.event("Query preservation", original=audit.clean(original), planned=audit.clean(args.query),
+                    extra_candidates=added, rerank_on_original=args.rerank)
     if args.rerank and args.scheme and args.strategy != "semantic" and index:
         from .shared_chunks import matched_ids
         ids = matched_ids(args.scheme, version)
@@ -68,7 +97,7 @@ def ranked(args, rag, snapshot, *, stats=None, dense_query=None):
         stats["quarantined"] = len(hits) - len(clean_hits)
     hits = clean_hits
     if args.rerank and hits:
-        hits = p.rerank_with_cross_encoder(args.query, hits, top_k=k, model_name=settings.rerank_model)
+        hits = p.rerank_with_cross_encoder(original or args.query, hits, top_k=k, model_name=settings.rerank_model)
     hits = hits[:k]
     return hits, p.filter_evidence(hits, settings.rerank_score_threshold if args.rerank else None)
 
@@ -124,7 +153,8 @@ async def search(args, agent=None):
     if args.use_hyde and agent and agent.exhausted(hyde["cost_usd"]):
         return Result(text="Budget exhausted after HyDE.", error="budget_exhausted",
                       cost_usd=hyde["cost_usd"], hyde=hyde)
-    hits, evidence = await asyncio.to_thread(ranked, args, rag, snapshot, stats=stats, dense_query=dense)
+    hits, evidence = await asyncio.to_thread(ranked, args, rag, snapshot, stats=stats, dense_query=dense,
+                                              original=getattr(agent, "original_query", None))
     rejected = stats.get("quarantined", 0)
     if rejected:
         audit.event("Passages quarantined", count=rejected)

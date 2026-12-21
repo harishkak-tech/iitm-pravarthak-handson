@@ -42,10 +42,18 @@ class EvidenceAssessment(Args):
     missing_information: list[str] = Field(max_length=10)
 
 
+class InitialAssessment(EvidenceAssessment):
+    decision: Literal["sufficient", "unsafe_or_out_of_scope"] | RetrieveMore
+
+
+def assessment_model(payload):
+    return InitialAssessment if payload.get("require_recovery") else EvidenceAssessment
+
+
 def response_format(payload):
     """Mirror local tool types with required, nullable filters for strict outputs."""
     assessing = payload.get("phase") == "assess"
-    model = EvidenceAssessment if assessing else plan_model(tuple(payload['enabled_tools']))
+    model = assessment_model(payload) if assessing else plan_model(tuple(payload['enabled_tools']))
     schema = model.model_json_schema()
     if assessing:
         array = schema["$defs"]["RetrieveMore"]["properties"]["retrieve_more"]
@@ -184,6 +192,16 @@ async def propose(payload, meter=None):
     assessing = payload.get("phase") == "assess"
     if assessing:
         system = meter.assessment_prompt if meter else ASSESSMENT_SYSTEM_PROMPT
+        if payload.get("require_recovery"):
+            system += (
+                "\n\nFirst-round response contract overrides stopping instructions. "
+                "Use unsafe_or_out_of_scope only for unsafe requests or unrelated topics. "
+                "Missing evidence is never out of scope. Compare the original question to "
+                "the search, especially omitted beneficiary categories and conditions. "
+                "If any material fact lacks direct support, return retrieve_more with a "
+                "different targeted query restoring omitted terms and trying alternate "
+                "word boundaries or terminology. Use sufficient only for complete evidence."
+            )
     else:
         system = meter.planner_prompt if meter else PLANNER_SYSTEM_PROMPT
         specs = {name: TOOLS[name].description for name in payload["enabled_tools"]}
@@ -213,7 +231,7 @@ async def propose(payload, meter=None):
         raise PlanningError("Model declined the request.")
     content = choice.message.content or ""
     if assessing:
-        return EvidenceAssessment.model_validate_json(content)
+        return assessment_model(payload).model_validate_json(content)
     if meter is not None:
         preview = plan_preview(content, payload["enabled_tools"])
         meter.planning.update(preview)

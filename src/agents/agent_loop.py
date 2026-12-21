@@ -198,6 +198,9 @@ class Agent:
         started = time.perf_counter()
         # One draft per policy step, even if a transient search failure triggers a retry.
         self.hyde_draft = None
+        # Keep follow-ups and multi-part plans focused on their individual subqueries.
+        self.original_query = (state["question"] if state["rounds"] == 1 and
+                               len(state["steps"]) == 1 and step.tool == "policy" else None)
         try:
             result = await self.call(step) if state["allowed"] else failure("denied")
             if self.hyde_draft and not result.hyde:
@@ -255,6 +258,8 @@ class Agent:
                        evidence=[{"id":h["chunk_id"], "source":h["source"],
                                   "page":(h.get("metadata") or {}).get("page"),
                                   "text":h["text"]} for h in evidence])
+        payload["require_recovery"] = state["rounds"] == 1 and bool(payload["searches"])
+        details["require_recovery"] = payload["require_recovery"]
         retries = min(1, self.limits.max_retries)
         for attempt in range(retries + 1):
             try:
@@ -264,7 +269,7 @@ class Agent:
                     details.update(coverage="retrieve_more" if requests else raw.decision,
                                    requested_searches=len(requests),
                                    missing_information=[audit.clean(x) for x in raw.missing_information])
-                    if raw.decision == "insufficient":
+                    if raw.decision in ("insufficient", "unsafe_or_out_of_scope"):
                         result = decision("insufficient", passages=len(evidence))
                         if not any(s.tool == "policy" for s in steps):
                             result.update(answer="I don't know.",
