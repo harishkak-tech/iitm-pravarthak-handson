@@ -12,7 +12,7 @@ from src import retrieval_trace as audit
 from .hitl import approval
 from .injection_defence import safe, UnsafeEvidence
 from .planner import Step
-from .dynamic import EvidenceAssessment, PlanningError, prepare_turn, PlannerMeter, validate, validation_fields
+from .dynamic import EvidenceAssessment, RetrieveMore, PlanningError, prepare_turn, PlannerMeter, validate, validation_fields
 from . import retrieval
 from .tools import TOOLS, Result, RetrievalQuery
 
@@ -241,7 +241,9 @@ class Agent:
             try:
                 raw = await asyncio.wait_for(self.provider(payload), self.remaining())
                 if isinstance(raw, EvidenceAssessment):
-                    details.update(coverage=raw.decision,
+                    requests = raw.decision.retrieve_more if isinstance(raw.decision, RetrieveMore) else []
+                    details.update(coverage="retrieve_more" if requests else raw.decision,
+                                   requested_searches=len(requests),
                                    missing_information=[audit.clean(x) for x in raw.missing_information])
                     if raw.decision == "insufficient":
                         result = decision("insufficient", passages=len(evidence))
@@ -250,7 +252,7 @@ class Agent:
                                           final={"reason":"evidence_insufficient", "sources":[]})
                         return result
                     raw = [dict(tool="policy", **r.model_dump(exclude_none=True))
-                           for r in raw.retrieval_requests]
+                           for r in requests]
                 if isinstance(raw, list) and any(
                         isinstance(x, dict) and x.get("tool") != "policy" for x in raw):
                     raise ValueError("Only policy searches allowed")

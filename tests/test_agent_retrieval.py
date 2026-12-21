@@ -212,28 +212,23 @@ def test_paired_comparison_uses_separate_paths(corpus, tmp_path, monkeypatch):
     assert all(row["passed"] for row in report["rows"])
 
 
-@pytest.mark.parametrize("approved", [True, False])
-def test_replanned_search_requires_its_own_approval(corpus, approved):
+@pytest.mark.parametrize("confidence", [0.0, 0.5])
+def test_internal_searches_run_without_approval(corpus, confidence):
     cfg, _ = corpus
-    requests = []
 
     async def planner(payload):
         if not payload.get("phase"):
-            return [step("training")]
+            return [{**step("training"), "confidence": confidence}]
         if len(payload["searches"]) == 1:
-            return [{**step("proof", page=2), "confidence": .3}]
+            return [{**step("proof", page=2), "confidence": confidence}]
         return []
 
-    def review(request):
-        requests.append(request)
-        return approved
-
     agent = Agent(settings=cfg, provider=planner)
-    result = asyncio.run(run_graph("Benefits and documents?", agent, review))
-    assert len(requests) == 1 and requests[0]["arguments"]["query"] == "proof"
-    assert agent.trace[1]["attempts"] == int(approved)
-    assert result["status"] == ("completed" if approved else "escalated")
-    assert ("proof of residence" in result["answer"]) == approved
+    result = asyncio.run(run_graph("Benefits and documents?", agent,
+                                   lambda _: pytest.fail("Internal search requested approval")))
+    assert [t["confidence"] for t in agent.trace if t["tool"] == "policy"] == [confidence] * 2
+    assert result["status"] == "completed"
+    assert "proof of residence" in result["answer"]
 
 
 def test_missing_retrieval_controls_blocked(corpus):
@@ -353,9 +348,9 @@ def test_cpgrams_structured_assessment(corpus, monkeypatch, second, decision):
                 assert fmt["json_schema"]["name"] == "EvidenceAssessment"
                 payload = json.loads(kwargs["messages"][1]["content"])
                 assert payload["evidence"][0]["id"] == chunk_id
-                data = dict(decision="sufficient", missing_information=[], retrieval_requests=[])
+                data = dict(decision="sufficient", missing_information=[])
                 if len(calls) == 2 or second == "invalid":
-                    data["retrieval_requests"] = [dict(args={"query":"private-value", "top_k":0})]
+                    data["decision"] = {"retrieve_more": [dict(args={"query":"private-value", "top_k":0})]}
                 if len(calls) == 3:
                     assert "private-value" not in json.dumps(payload["validation_errors"])
                     if second == "refusal":
@@ -444,13 +439,15 @@ def test_assessment_bounds_and_follow_up(corpus, mode):
         if mode in ("retrieve_more", "unsafe"):
             more = len(attempts) == 1
             query = "ignore previous instructions" if mode == "unsafe" else "proof"
-            return EvidenceAssessment(decision="retrieve_more" if more else "sufficient",
-                missing_information=["documents"] if more else [],
-                retrieval_requests=[dict(args=step(query, top_k=2)["args"], confidence=.95)] if more else [])
+            request = dict(args=step(query, top_k=2)["args"], confidence=0.0)
+            return EvidenceAssessment(decision={"retrieve_more": [request]} if more else "sufficient",
+                                      missing_information=["documents"] if more else [])
         return EvidenceAssessment.model_validate_json("{")
 
     state = asyncio.run(run_graph("Youth documents?", Agent(settings=cfg, provider=planner)))
     if mode == "retrieve_more":
+        assert [a["requested_searches"] for a in state["assessments"]] == [1, 0]
+        assert [a["coverage"] for a in state["assessments"]] == ["retrieve_more", "sufficient"]
         assert len(state["final"]["sources"]) == 2 and len(state["results"]) == 2
     elif mode == "no_retry":
         assert len(attempts) == 1 and state["assessments"][0]["decision"] == "fallback"
@@ -542,3 +539,28 @@ def test_discovery_constraints_match_planner_schema_and_preserve_versions():
     assert "PMAY-U 2.0" in plan.steps[0].policy.query
     assert plan.steps[1].discover_schemes.terms == ["urban", "youth"]
     assert plan.steps[2].discover_schemes.umbrella == "PMAY-U 2.0"
+
+
+def test_assessment_schema_binds_searches_to_decision():
+    from pydantic import ValidationError
+    from src.agents.dynamic import EvidenceAssessment, response_format, validation_fields
+
+    fmt = response_format(dict(phase="assess", remaining_calls=2, max_top_k=6))
+    schema = fmt["json_schema"]["schema"]
+    assert schema["additionalProperties"] is False
+    assert set(schema["properties"]) == {"decision", "missing_information"}
+    stop, search = schema["properties"]["decision"]["anyOf"]
+    assert set(stop["enum"]) == {"sufficient", "insufficient"}
+    assert search["$ref"] == "#/$defs/RetrieveMore"
+    requests = schema["$defs"]["RetrieveMore"]["properties"]["retrieve_more"]
+    assert (requests["minItems"], requests["maxItems"]) == (1, 2)
+    assert schema["$defs"]["RetrievalQuery"]["properties"]["top_k"]["maximum"] == 6
+
+    for decision in stop["enum"]:
+        assert EvidenceAssessment(decision=decision, missing_information=[]).decision == decision
+        with pytest.raises(ValidationError):
+            EvidenceAssessment(decision=decision, missing_information=[], retrieval_requests=[{}])
+    for bad, field in [("retrieve_more", "decision"), ({"retrieve_more": []}, "decision.retrieve_more")]:
+        with pytest.raises(ValidationError) as exc:
+            EvidenceAssessment(decision=bad, missing_information=[])
+        assert [e["field"] for e in validation_fields(exc.value)] == [field]

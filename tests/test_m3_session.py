@@ -61,15 +61,25 @@ def test_planner_cannot_override_amount_or_approval():
     assert state["planner"] == "model" and state["results"][0].error == "denied"
 
 
-def test_followup_uses_structured_context(tmp_path):
+def test_followup_uses_structured_context(tmp_path, monkeypatch):
+    from src.agents import retrieval, tools
+
+    async def search(args, agent):
+        assert args.query == "Is PMEGP available in urban areas?"
+        return tools.Result(text="No matches")
+
+    monkeypatch.setattr(retrieval, "search", search)
     s = Session("a", path=tmp_path/"test.db")
     s.save("Explain PMEGP", "Overview", {"scheme": "PMEGP"})
     seen = []
     async def model(payload):
         seen.append(payload)
+        if payload.get("phase") == "assess":
+            return []
         return [{"tool": "policy", "args": {"query": "Is PMEGP available in urban areas?", "strategy": "hybrid", "top_k": 8, "rerank": True}, "confidence": .4}]
     state = asyncio.run(Agent(session=s, provider=model).run("Is it available in urban areas?"))
     assert seen[0]["summary"]["geography"] == "urban"
     assert seen[0]["history"][0][0] == "Explain PMEGP"
-    assert state["results"][0].error == "denied"
-    assert len(s.read()[1]) == 1
+    assert state["status"] == "completed"
+    assert state["results"][0].error is None
+    assert len(s.read()[1]) == 2

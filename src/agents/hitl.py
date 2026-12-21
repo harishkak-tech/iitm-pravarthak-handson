@@ -2,14 +2,12 @@
 import logging
 from langgraph.types import interrupt
 
-THRESHOLD = 0.7
-
 
 def approval(step, tool):
-    if not tool.external and step.confidence >= THRESHOLD:
+    if not tool.external:
         return None
     return {"tool": step.tool, "arguments": step.args, "confidence": step.confidence,
-            "reason": "external request" if tool.external else "low routing confidence"}
+            "reason": "external request"}
 
 
 def gate(state):

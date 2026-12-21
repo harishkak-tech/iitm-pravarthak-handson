@@ -97,17 +97,27 @@ def test_disable_and_expire(client):
 
 
 def test_model_controls_routing_even_for_legacy_client(client, monkeypatch):
-    seen = []
+    from src.agents import retrieval
+    seen, searches = [], []
+
+    async def search(args, agent):
+        searches.append(args.query)
+        return tools.Result(text="No passages found.")
+
+    monkeypatch.setattr(retrieval, "search", search)
 
     async def choose(self, payload):
         seen.append(payload)
+        if payload.get("phase") == "assess":
+            return []
         return [{"tool": "policy", "args": {"query": "Explain subsidy limits", "strategy": "hybrid", "top_k": 8, "rerank": True},
                  "confidence": 0.4}]
 
     monkeypatch.setattr(web_agent.PlannerMeter, "__call__", choose)
     result = ask(client, str(uuid4()), "10% of 100", model=False, enabled=["policy"])
     assert seen[0]["enabled_tools"] == ["policy"]
-    assert result["status"] == "pending" and result["plan"] == ["policy"]
+    assert result["status"] == "completed" and result["plan"] == ["policy"]
+    assert searches == ["Explain subsidy limits"]
 
 
 def test_planner_outage_never_runs_keyword_route(client, monkeypatch):

@@ -8,6 +8,16 @@ from src.agents.workflow import run_graph
 from src.agents.metrics import summarize
 
 
+@pytest.mark.parametrize("confidence", [0.0, 0.5, 1.0])
+def test_only_web_and_places_require_approval(confidence):
+    from src.agents.hitl import approval
+    from src.agents.planner import Step
+
+    gated = {name for name, tool in tools.TOOLS.items()
+             if approval(Step(tool=name, args={}, confidence=confidence), tool)}
+    assert gated == {"search_government_web", "find_nearby_services"}
+
+
 def test_external_approval(monkeypatch):
     calls = []
 
