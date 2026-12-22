@@ -1,4 +1,4 @@
-export async function request(path, { token, method = 'GET', body, signal, asBlob = false } = {}) {
+async function fetchResponse(path, { token, method = 'GET', body, signal } = {}) {
   const response = await fetch(`/api${path}`, {
     method, signal,
     headers: {
@@ -13,7 +13,39 @@ export async function request(path, { token, method = 'GET', body, signal, asBlo
     error.status = response.status;
     throw error;
   }
-  return asBlob ? response.blob() : response.json();
+  return response;
+}
+
+export async function request(path, options = {}) {
+  const response = await fetchResponse(path, options);
+  return options.asBlob ? response.blob() : response.json();
+}
+
+export async function streamChat(body, onStatus, signal) {
+  const response = await fetchResponse('/chat/stream', { method: 'POST', body, signal });
+  const incomplete = 'The assistant returned an incomplete response. Please try again.';
+  if (!response.body) throw new Error(incomplete);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      const lines = (pending + (value || '')).split('\n');
+      pending = done ? '' : lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let event;
+        try { event = JSON.parse(line); } catch { throw new Error(incomplete); }
+        if (event?.type === 'status') onStatus(event);
+        else if (event?.type === 'error') throw new Error(event.message || incomplete);
+        else if (event?.type === 'final' && typeof event.answer?.content === 'string') return event.answer;
+        else throw new Error(incomplete);
+      }
+      if (done) throw new Error(incomplete);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
 }
 
 export async function downloadFailureReport(runId, token) {

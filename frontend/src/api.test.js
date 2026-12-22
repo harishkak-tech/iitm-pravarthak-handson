@@ -25,7 +25,36 @@ test('policy versions differ only in nine expected answers', () => {
   assert.deepEqual(changed.sort(), ['EASY-007', 'EASY-012', 'EASY-034', 'EASY-041', 'EASY-063',
     'EASY-068', 'MEDIUM-154', 'MEDIUM-175', 'MEDIUM-199']);
 });
-import { publicAnswer, request, downloadFailureReport } from './api.js';
+import { publicAnswer, request, downloadFailureReport, streamChat } from './api.js';
+
+test('chat streams stages and decodes split JSON and UTF-8', async t => {
+  const body = { question: 'Benefit?', history: [] };
+  const bytes = new TextEncoder().encode(
+    '{"type":"status","stage":"planning"}\n{"type":"status","stage":"searching"}\n' +
+    '{"type":"final","answer":{"content":"₹500"}}\n');
+  const split = bytes.indexOf(0xe2) + 1;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/chat/stream');
+    assert.deepEqual(JSON.parse(options.body), body);
+    return new Response(new ReadableStream({start(controller) {
+      controller.enqueue(bytes.slice(0, 5));
+      controller.enqueue(bytes.slice(5, split));
+      controller.enqueue(bytes.slice(split));
+      controller.close();
+    }}));
+  });
+  const stages = [];
+  const answer = await streamChat(body, event => stages.push(event.stage));
+  assert.deepEqual(stages, ['planning', 'searching']);
+  assert.equal(answer.content, '₹500');
+});
+
+test('chat rejects error events and incomplete streams', async t => {
+  const mock = t.mock.method(globalThis, 'fetch', async () => new Response('{"type":"error","message":"Try again"}\n'));
+  await assert.rejects(streamChat({}, () => {}), /Try again/);
+  mock.mock.mockImplementation(async () => new Response('{"type":"status","stage":"planning"}\n'));
+  await assert.rejects(streamChat({}, () => {}), /incomplete response/);
+});
 
 test('report requests retain authentication and return a downloadable blob', async () => {
   const previous = globalThis.fetch;

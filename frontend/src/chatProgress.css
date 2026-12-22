@@ -1,0 +1,22 @@
+.publicChat .chatProgress {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  color: #285c50;
+  font-weight: 500;
+}
+
+.chatProgress::before {
+  content: '';
+  flex: 0 0 .9rem;
+  height: .9rem;
+  border: 2px solid #bed6cd;
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: chat-spin .9s linear infinite;
+}
+
+@keyframes chat-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .chatProgress::before { animation: none; }
+}

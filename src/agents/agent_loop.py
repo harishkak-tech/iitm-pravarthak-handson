@@ -54,7 +54,10 @@ def answer_sources(state):
 
 
 class Agent:
-    def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=None, settings=None):
+    def __init__(self, tools=None, timeout=30, clock=time.monotonic, *, session=None, provider=None, settings=None,
+                 progress=None):
+        # Public progress carries only stage names and counts, never diagnostic traces.
+        self.progress = progress or (lambda stage, passages=None: None)
         self.trace = []
         self.planning = {}
         self.log_context = {"id": str(uuid4())}
@@ -106,6 +109,7 @@ class Agent:
         return result[:self.limits.max_calls-len(previous)]
 
     async def prepare(self, state):
+        self.progress("planning")
         self.trace.clear()
         self.intervals.clear()
         self.deadline = time.monotonic() + self.limits.deadline_seconds
@@ -164,6 +168,8 @@ class Agent:
                 if self.exhausted():
                     return failure("budget_exhausted")
                 self.attempts = retry + 1
+                if step.tool == "policy":
+                    self.progress("retrying" if retry else "searching")
                 try:
                     result = await audit.invoke(step.tool, step.args,
                         lambda: asyncio.wait_for(tool.call(step.args), min(self.timeout, self.remaining())),
@@ -249,6 +255,7 @@ class Agent:
         if not remaining or state["rounds"] >= self.limits.max_rounds or self.exhausted():
             return decision("stop at limit")
         evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
+        self.progress("assessing", len(evidence))
         payload = dict(phase="assess", round=state["rounds"], question=state["question"], enabled_tools=["policy"],
                        summary=state["context"], history=state["history"], remaining_calls=min(5,remaining),
                        max_top_k=self.limits.max_top_k, hyde_available=False,
@@ -334,6 +341,7 @@ class Agent:
         if ("policy" not in self.tools or remaining <= 0 or
                 state["rounds"] >= self.limits.max_rounds or self.exhausted()):
             return stop("limit")
+        self.progress("replanning")
         payload = dict(
             phase="replan", question=state["question"], summary=state["context"],
             history=state["history"], enabled_tools=["policy"], round=state["rounds"]+1,
@@ -394,6 +402,7 @@ class Agent:
             return {"status":"replan", "final":{"reason":"evidence_insufficient","sources":[]}}
         if self.exhausted():
             return {"status":"escalated", "answer":"Execution budget exhausted before synthesis."}
+        self.progress("generating")
         try:
             started = time.perf_counter()
             final = await asyncio.wait_for(retrieval.synthesize(

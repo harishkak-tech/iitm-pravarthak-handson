@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Markdown from 'react-markdown';
-import { request, publicAnswer, downloadFailureReport } from './api.js';
+import { request, publicAnswer, downloadFailureReport, streamChat } from './api.js';
+import './chatProgress.css';
 import './styles.css';
 import { goldenPreset, goldenSets } from './goldenSets.js';
 import { retrievalSummary } from './runHistory.js';
@@ -14,6 +15,23 @@ import AgentPanel from './AgentPanel.jsx';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
 
+const progressLabels = new Map([
+  ['starting', 'Sending your question…'],
+  ['planning', 'Planning the search…'],
+  ['searching', 'Searching policy documents…'],
+  ['retrying', 'Retrying the search…'],
+  ['assessing', 'Checking whether the sources cover your question…'],
+  ['replanning', 'Planning a follow-up search for missing details…'],
+  ['generating', 'Preparing your answer and citations…'],
+]);
+
+function progressLabel({ stage, passages }) {
+  if (stage === 'assessing' && Number.isInteger(passages) && passages > 0) {
+    return `Checking ${passages} ${passages === 1 ? 'passage' : 'passages'} for supporting evidence…`;
+  }
+  return progressLabels.get(stage) || 'Working on your question…';
+}
+
 function App() {
   const [token, setToken] = useState(null);
   const [login, setLogin] = useState(false);
@@ -23,6 +41,7 @@ function App() {
   const [error, setError] = useState('');
   const [chat, setChat] = useState(() => readChat());
   const [sending, setSending] = useState('');
+  const [progress, setProgress] = useState({ stage: 'starting' });
   const log = React.useRef(null);
   function resetChat() {
     const empty = {turns: [], expires: 0};
@@ -38,17 +57,16 @@ function App() {
   }, [chat, busy]);
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [chat, sending, login]);
+  }, [chat, sending, progress, login]);
   async function ask(event) {
     event.preventDefault();
     if (!question.trim() || busy) return;
     const text = question.trim();
     if (chatCommand(text)) return resetChat();
     const turns = chat.expires > Date.now() ? chat.turns : [];
-    setBusy(true); setError(''); setAnswer(null); setSending(text); setQuestion('');
+    setBusy(true); setError(''); setAnswer(null); setProgress({ stage: 'starting' }); setSending(text); setQuestion('');
     try {
-      const data = await request('/chat', { method: 'POST', body: { question: text, history: recentContext(turns) }, signal: AbortSignal.timeout(180000) });
-      if (typeof data.content !== 'string') throw new Error('The assistant returned an incomplete response. Please try again.');
+      const data = await streamChat({ question: text, history: recentContext(turns) }, setProgress, AbortSignal.timeout(180000));
       setAnswer(data);
       setChat(appendTurn(turns, text, publicAnswer(data)));
     } catch (err) { setQuestion(text); setError(err.name === 'TimeoutError' ? 'The assistant timed out. Please try again.' : err.message); }
@@ -74,7 +92,10 @@ function App() {
               <p className="userTurn">{question}</p>
               <div className="assistantTurn"><p className="eyebrow">ASSISTANT</p><Markdown>{answer}</Markdown></div>
             </article>)}
-            {sending && <><p className="userTurn">{sending}</p><p role="status">Searching the collection...</p></>}
+            {sending && <><p className="userTurn">{sending}</p>
+              <p className="chatProgress" role="status" aria-atomic="true">
+                {progressLabel(progress)}
+              </p></>}
           </div>
           {error && <p className="error" role="alert">{error}</p>}
           <form onSubmit={ask}>
@@ -83,7 +104,7 @@ function App() {
               disabled={busy} value={question} onChange={e => setQuestion(e.target.value)} required maxLength={10000} />
             <div className="form-footer"><span>Type "clear history" to start over. This tab keeps 10 turns for 30 minutes of inactivity.
               OpenAI plans searches for each turn and uses recent history for follow-ups. Admin diagnostics retain queries for up to 8 hours. Avoid private details.</span>
-              <button disabled={busy || !question.trim()}>{busy ? 'Preparing answer...' : 'Send'}</button></div>
+              <button disabled={busy || !question.trim()}>{busy ? 'Working…' : 'Send'}</button></div>
           </form>
         </section></>}
       {token && <Admin token={token} answer={answer} onExpired={() => { setToken(null); setLogin(true); }} />}

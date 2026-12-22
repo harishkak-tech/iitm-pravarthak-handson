@@ -14,6 +14,7 @@ Hit with curl:
          -d '{"questions": ["What is RAG?", "Who is eligible for PM-KISAN?"]}'
 """
 import asyncio
+import json
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
@@ -144,14 +145,18 @@ class ChatQuestion(Question):
 
 @app.post("/chat", response_model=SingleAnswer)
 async def chat(q: ChatQuestion) -> SingleAnswer:
+    return await run_chat(q)
+
+
+async def run_chat(q, progress=None):
     with audit.capture("Public chat", q.question) as trace:
         audit.event("Input", history_turns=min(5, len(q.history)))
-        result = await resolve_chat(q)
+        result = await resolve_chat(q, progress)
         trace["status"] = result.reason
         return result
 
 
-async def resolve_chat(q):
+async def resolve_chat(q, progress=None):
     """Resolve follow-ups against recent dialogue. Only the corpus can supply evidence."""
     from src.agents.answer import agent_answer
     from src.agents.injection_defence import safe
@@ -164,10 +169,43 @@ async def resolve_chat(q):
         if safe(turn.question) and not PRIVATE.search(turn.question):
             answer = turn.answer if safe(turn.answer) and not PRIVATE.search(turn.answer) else ""
             history.append([turn.question, answer])
-    result = await agent_answer(q.question, history=history, public=True)
+    result = await agent_answer(q.question, history=history, public=True, progress=progress)
     if result.reason in ("blocked","escalated"):
         raise HTTPException(503, result.content)
     return SingleAnswer.model_validate(result.model_dump())
+
+
+async def chat_events(q):
+    """Report progress until the same validated answer as /chat is available."""
+    queue = asyncio.Queue()
+
+    def progress(stage, passages=None):
+        event = {"type": "status", "stage": stage}
+        if passages is not None:
+            event["passages"] = passages
+        queue.put_nowait(event)
+
+    task = asyncio.create_task(run_chat(q, progress))
+    task.add_done_callback(lambda _: queue.put_nowait(None))
+    try:
+        while (event := await queue.get()) is not None:
+            yield json.dumps(event) + "\n"
+        answer = task.result()
+        yield json.dumps({"type": "final", "answer": answer.model_dump(mode="json")}) + "\n"
+    except HTTPException as exc:
+        yield json.dumps({"type": "error", "message": exc.detail}) + "\n"
+    except Exception:
+        log.exception("Chat stream failed")
+        yield json.dumps({"type": "error", "message": "Unable to complete the answer. Please try again."}) + "\n"
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@app.post("/chat/stream")
+async def stream_chat(q: ChatQuestion):
+    return StreamingResponse(chat_events(q), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"})
 
 
 @app.post("/ask_rag", response_model=SingleAnswer)
@@ -261,6 +299,7 @@ app.include_router(agent_router, prefix="/api")
 for route, endpoint, methods in [
     ("/health", health, ["GET"]),
     ("/chat", chat, ["POST"]),
+    ("/chat/stream", stream_chat, ["POST"]),
     ("/ask_rag", ask_single_rag, ["POST"]),
     ("/ask_batched", ask_batched, ["POST"]),
     ("/ask", ask, ["POST"]),

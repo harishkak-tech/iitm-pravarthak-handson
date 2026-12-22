@@ -18,12 +18,13 @@ class ChatHistory:
         pass
 
 
-async def agent_answer(question, *, settings=None, history=None, public=False, enabled=None):
+async def agent_answer(question, *, settings=None, history=None, public=False, enabled=None, progress=None):
     from src.pipeline.pipeline import RagAnswer
     started = perf_counter()
     allowed = {"policy"} if public else (TOOLS if enabled is None else enabled)
     tools = {name: tool for name, tool in TOOLS.items() if name in allowed}
-    agent = Agent(settings=settings, tools=tools, session=ChatHistory(history) if history else None)
+    agent = Agent(settings=settings, tools=tools, session=ChatHistory(history) if history else None,
+                  progress=progress)
     state = await run_graph(question, agent)
     final = state.get("final", {})
     calls = state["results"]
