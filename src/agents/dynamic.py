@@ -50,6 +50,10 @@ def assessment_model(payload):
     return InitialAssessment if payload.get("require_recovery") else EvidenceAssessment
 
 
+def hyde_allowed(payload):
+    return payload.get("phase") == "replan" and bool(payload.get("hyde_available"))
+
+
 def response_format(payload):
     """Mirror local tool types with required, nullable filters for strict outputs."""
     assessing = payload.get("phase") == "assess"
@@ -62,7 +66,7 @@ def response_format(payload):
     array["maxItems"] = min(5, payload["remaining_calls"])
 
     query = schema.get("$defs", {}).get("RetrievalQuery")
-    if query and not payload.get("hyde_available"):
+    if query and not hyde_allowed(payload):
         query["properties"].pop("use_hyde", None)
 
     def strict(node):
@@ -196,7 +200,7 @@ async def propose(payload, meter=None):
                    "Missing or incomplete evidence is never a scope decision. Check the exact "
                    "clause, table heading, beneficiary, units and applicable dates for each "
                    "requested fact. Report unsupported points in missing_information. "
-                   "The planner reviews any proposed follow-up searches.")
+                   "Suggest searches without HyDE. Only the replanner can request it.")
         if payload.get("require_recovery"):
             system += (
                 "\n\nFirst-round response contract overrides stopping instructions. "
@@ -221,6 +225,11 @@ async def propose(payload, meter=None):
                 "top_k up to max_top_k, changing strategy or disabling reranking. Respect "
                 "remaining_calls. Return only new searches."
             )
+        if hyde_allowed(payload):
+            system += ("\n\nUse HyDE only if a wording mismatch likely caused the miss. "
+                       "Otherwise set use_hyde to false.")
+        else:
+            system += "\n\nHyDE is unavailable for this plan. Omit use_hyde."
         specs = {name: TOOLS[name].description for name in payload["enabled_tools"]}
         system += "\n\nEnabled tools:\n" + json.dumps(specs)
     async with AsyncOpenAI(timeout=15, max_retries=0) as client:
@@ -289,7 +298,7 @@ def validate(raw, question, context):
     return steps
 
 
-async def prepare_turn(question, session, provider, tools=TOOLS, limits=None, *, hyde_available=False):
+async def prepare_turn(question, session, provider, tools=TOOLS, limits=None):
     if not 1 <= len(question.strip()) <= 1000 or not safe(question) or PRIVATE.search(question):
         raise ValueError("Input blocked.")
     previous, history = session.read() if session else ({}, [])
@@ -307,7 +316,7 @@ async def prepare_turn(question, session, provider, tools=TOOLS, limits=None, *,
     memory = context_payload(context, history)
     try:
         raw = await provider({"question": question, "enabled_tools": list(tools),
-                              "hyde_available": hyde_available and "policy" in tools,
+                              "hyde_available": False,
                               "max_top_k": limits.max_top_k if limits else 20,
                               "remaining_calls": min(5,limits.max_calls) if limits else 5,
                               **memory})

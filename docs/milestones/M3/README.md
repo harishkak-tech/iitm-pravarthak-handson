@@ -138,8 +138,8 @@ candidates from the same filtered snapshot. This pass can match a compound
 word across two adjacent words in a PDF. Reranking uses the original question
 on deduplicated safe candidates. Without reranking, reciprocal rank fusion
 combines the lists. The extra local scoring increases CPU work and may increase
-reranking latency. A semantic search embeds both wordings together unless HyDE
-already supplies the dense input. Multi-step plans and later searches keep their
+reranking latency. A single initial semantic search embeds both wordings
+together. Multi-step plans and later searches keep their
 own targeted queries.
 
 In **Admin > Retrieval traces**, compare **Query preservation**, **Retrieval**
@@ -166,7 +166,7 @@ and citations. A retry depends on the model decision and remaining budget.
 
 ### Selective hypothetical retrieval (HyDE)
 
-In Admin settings, switch on `rag.retrieval.hypothetical_retrieval_enabled` to let the M3 planner and assessor choose `use_hyde` independently per policy search. The default is off. Enabling this setting also retains the existing M2 behaviour. Lexical-only searches and offline mode skip drafting. No reindexing is required.
+In Admin settings, switch on `rag.retrieval.hypothetical_retrieval_enabled` to let the M3 planner opt into HyDE during replanning. All initial searches run without HyDE. Only a replanned hybrid or semantic search can request a draft. The default is off. Standard M2 behaviour is unchanged. Lexical-only searches and offline mode skip drafting. No reindexing is required.
 
 The agent favours hybrid search with reranking for named schemes, exact terminology and eligibility criteria. A hypothetical passage can help bridge wording differences in complex scenarios. When the first search misses evidence, the assessor is prompted to try a different search if feasible. This is guidance, so the model may still abstain. Only the dense embedding uses the draft. BM25 and the reranker use the original tool query. Only retrieved passages support the answer.
 

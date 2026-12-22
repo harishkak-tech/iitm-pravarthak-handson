@@ -582,19 +582,21 @@ def test_assessment_schema_binds_searches_to_decision():
 
 
 @pytest.mark.parametrize("available", [True, False])
-@pytest.mark.parametrize("phase", ["plan", "assess"])
+@pytest.mark.parametrize("phase", [None, "plan", "assess", "replan"])
 def test_hyde_schema_availability(available, phase):
     from src.agents.dynamic import response_format
     fmt = response_format(dict(phase=phase, enabled_tools=["policy"], hyde_available=available,
                                remaining_calls=3, max_top_k=8))
     query = fmt["json_schema"]["schema"]["$defs"]["RetrievalQuery"]
-    assert ("use_hyde" in query["properties"]) == available
-    assert ("use_hyde" in query["required"]) == available
+    allowed = available and phase == "replan"
+    assert ("use_hyde" in query["properties"]) == allowed
+    assert ("use_hyde" in query["required"]) == allowed
 
 
 @pytest.mark.parametrize("enabled,requested,strategy,offline", [
     (False, True, "hybrid", False), (True, False, "hybrid", False),
     (True, True, "lexical", False), (True, True, "semantic", True),
+    (True, True, "hybrid", False), (True, True, "semantic", False),
 ])
 def test_no_hyde_call_without_permission_and_opt_in(corpus, monkeypatch, enabled, requested, strategy, offline):
     cfg, _ = corpus
@@ -603,7 +605,7 @@ def test_no_hyde_call_without_permission_and_opt_in(corpus, monkeypatch, enabled
     async def forbidden(*args, **kwargs):
         pytest.fail("HyDE must be skipped")
     async def planner(payload):
-        assert payload["hyde_available"] == (enabled and not offline)
+        assert payload["hyde_available"] == (payload.get("phase") == "replan" and enabled and not offline)
         return [] if payload.get("phase") else [step("unmatched", strategy, use_hyde=requested)]
     monkeypatch.setattr(p, "draft_hypothetical_query", forbidden)
     monkeypatch.setattr(p, "retrieve", lambda *a, **kw: [])
@@ -639,6 +641,20 @@ def test_hybrid_draft_only_changes_embeddings(corpus, monkeypatch, qdrant):
     assert evidence[0]["text"] == chunk.text
 
 
+def test_initial_plan_disables_hyde_for_every_search(corpus):
+    cfg, _ = corpus
+    cfg.use_fake = False
+    cfg.rag.retrieval.hypothetical_retrieval_enabled = True
+
+    async def planner(payload):
+        return [step("training", "hybrid", use_hyde=True),
+                step("residence", "semantic", use_hyde=True)]
+
+    agent = Agent(settings=cfg, provider=planner)
+    state = asyncio.run(agent.prepare({"question": "Training and residence requirements?"}))
+    assert [s.args["use_hyde"] for s in state["steps"]] == [False, False]
+
+
 def test_selective_hyde_on_followup_with_cost_and_trace(corpus, monkeypatch):
     from src import retrieval_trace as audit
     from src.agents.answer import agent_answer
@@ -650,11 +666,12 @@ def test_selective_hyde_on_followup_with_cost_and_trace(corpus, monkeypatch):
     draft = "Illustrative synthetic passage"
     drafts, searches = [], []
     async def planner(self, payload):
-        assert payload["hyde_available"]
+        assert payload["hyde_available"] == (payload.get("phase") == "replan")
         assert draft not in json.dumps(payload)
         if not payload.get("phase"):
-            return [step(query, "hybrid", use_hyde=False)]
+            return [step(query, "hybrid", use_hyde=True)]
         if payload.get("phase") == "replan":
+            assert "use_hyde" not in payload["suggestions"][0]
             return [step(query, "hybrid", use_hyde=True)]
         if len(payload["searches"]) == 1:
             req = dict(args=step(query, "hybrid", use_hyde=True)["args"], confidence=.3)
@@ -703,7 +720,9 @@ def test_hyde_failure_and_budget(corpus, monkeypatch, mode):
     if mode == "budget":
         cfg.agent.max_cost_usd = .01
     async def planner(payload):
-        return [] if payload.get("phase") else [step("training", "semantic", use_hyde=True)]
+        if payload.get("phase") == "assess":
+            return []
+        return [step("training", "semantic", use_hyde=True)]
     async def draft(*a, **kw):
         if mode == "outage":
             raise RuntimeError("private detail")
@@ -716,12 +735,13 @@ def test_hyde_failure_and_budget(corpus, monkeypatch, mode):
     monkeypatch.setattr(p, "retrieve", retrieve)
     agent = Agent(settings=cfg, provider=planner)
     state = asyncio.run(agent.run("training"))
+    assert not state["results"][0].hyde["used"]
     assert "private detail" not in str(agent.trace) and "Ignore previous" not in str(agent.trace)
     if mode == "budget":
-        assert not seen and state["results"][0].error == "budget_exhausted"
+        assert len(seen) == 1 and state["results"][1].error == "budget_exhausted"
     else:
-        assert seen == [None] and not agent.trace[0]["hyde"]["used"]
-        assert state["results"][0].cost_usd == (None if mode == "outage" else .02)
+        assert len(seen) == 2 and seen[1] is None and not agent.trace[1]["hyde"]["used"]
+        assert state["results"][1].cost_usd == (None if mode == "outage" else .02)
 
 
 def test_custom_prompts_reach_only_their_model_stage(corpus, monkeypatch):
@@ -742,6 +762,9 @@ def test_custom_prompts_reach_only_their_model_stage(corpus, monkeypatch):
             message=SimpleNamespace(content=content), finish_reason="stop")])
 
     plan = AsyncMock(side_effect=[
+        completion(json.dumps(dict(steps=[dict(policy={**args, "use_hyde":False}, confidence=1.)]))),
+        completion(json.dumps(dict(decision={"retrieve_more":[dict(args=args, confidence=1.)]},
+                                   missing_information=["eligibility"]))),
         completion(json.dumps(dict(steps=[dict(policy=args, confidence=1.)]))),
         completion(json.dumps(dict(decision="sufficient", missing_information=[])))])
     client = MagicMock()
@@ -756,7 +779,11 @@ def test_custom_prompts_reach_only_their_model_stage(corpus, monkeypatch):
         dict(source="jobs.txt", chunk_id="jobs.txt#page-1-chunk-0", text="Youth receive training.")])
     state = asyncio.run(run_graph("Who receives training?", Agent(settings=cfg)))
     assert state["status"] == "completed"
-    initial, check = [call.kwargs["messages"] for call in plan.await_args_list]
+    initial, check, replan, _ = [call.kwargs["messages"] for call in plan.await_args_list]
+    assert json.loads(replan[1]["content"])["hyde_available"]
+    assert "HyDE is unavailable" in initial[0]["content"]
+    assert "Suggest searches without HyDE" in check[0]["content"]
+    assert "Use HyDE only if a wording mismatch" in replan[0]["content"]
     draft, answer = [call.kwargs["messages"] for call in generate.await_args_list]
     assert initial[0]["content"].startswith("Custom plan") and "Enabled tools" in initial[0]["content"]
     assert check[0]["role"] == "system" and check[0]["content"].startswith("Custom check")

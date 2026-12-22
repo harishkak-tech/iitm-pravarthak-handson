@@ -92,7 +92,9 @@ class Agent:
                 args = RetrievalQuery.model_validate(step.args)
                 args.top_k = min(args.top_k, self.limits.max_top_k)
                 args.query = " ".join(args.query.split())
-                if not self.hyde_available or args.strategy == "lexical":
+                # Only replanning extends a prior plan. Enforce this for custom
+                # providers too, including every search in a multi-call first round.
+                if not previous or not self.hyde_available or args.strategy == "lexical":
                     args.use_hyde = False
                 step = step.model_copy(update={"args": args.model_dump(exclude_none=True)})
                 signature = args.model_dump_json().casefold()
@@ -118,8 +120,7 @@ class Agent:
             self.provider.log_context = self.log_context
         try:
             steps, context, history, planner, response = await asyncio.wait_for(
-                prepare_turn(state["question"], self.session, self.provider, self.tools, self.limits,
-                             hyde_available=self.hyde_available),
+                prepare_turn(state["question"], self.session, self.provider, self.tools, self.limits),
                 self.remaining())
             steps = self.bounded(steps)
             audit.plan(steps, planner)
@@ -250,7 +251,7 @@ class Agent:
         evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
         payload = dict(phase="assess", round=state["rounds"], question=state["question"], enabled_tools=["policy"],
                        summary=state["context"], history=state["history"], remaining_calls=min(5,remaining),
-                       max_top_k=self.limits.max_top_k, hyde_available=self.hyde_available,
+                       max_top_k=self.limits.max_top_k, hyde_available=False,
                        searches=[dict(args=s.args, retrieved=len(r.hits), hyde_used=r.hyde.get("used", False),
                                       passage_ids=[h["chunk_id"] for h in r.evidence])
                                  for s,r in zip(steps,state["results"]) if s.tool=="policy"],
@@ -305,7 +306,7 @@ class Agent:
                 return {**decision("empty evidence", passages=0), "status":"replan", "suggestions":[]}
             return decision("finalize", passages=len(evidence))
         return {**decision("retrieve", passages=len(evidence)), "status":"replan",
-                "suggestions":[step.args for step in extra]}
+                "suggestions":[{k: v for k, v in step.args.items() if k != "use_hyde"} for step in extra]}
 
     async def replan(self, state):
         """Call the same planner without resetting the turn, deadline or evidence."""

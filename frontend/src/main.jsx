@@ -221,7 +221,7 @@ function GoldenSetPicker({ id, value, onChange }) {
 const promptFields = {
   'settings.agent.planner_system_prompt': ['Planner system prompt', 'Selects tools and plans the first searches. Enabled tool descriptions are appended automatically.'],
   'settings.agent.assessment_system_prompt': ['Evidence assessment system prompt', 'Checks passage coverage and chooses whether to retrieve more evidence, answer or abstain.'],
-  'settings.agent.hyde_system_prompt': ['HyDE system prompt', 'Drafts search text only when hypothetical retrieval is enabled and the agent requests it. The draft is never evidence.'],
+  'settings.agent.hyde_system_prompt': ['HyDE system prompt', 'The agent can request a draft only during replanning, when hypothetical retrieval is enabled. The draft is never evidence.'],
   'settings.rag.generation.system_prompt': ['Generation system prompt', 'Controls final answers and citations for both standard RAG and the agent.'],
   'settings.golden.judge_system_prompt': ['Judge system prompt', 'The live judge scores accuracy, groundedness and format from 1 to 4. The offline judge ignores these prompts.'],
   'settings.golden.judge_citation_rubric': ['Judge citation rubric', 'Appended only when Evaluation → Citation grounding is enabled.'],

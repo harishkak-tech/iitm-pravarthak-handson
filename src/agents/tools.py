@@ -33,7 +33,7 @@ class RetrievalQuery(PolicyQuestion):
     strategy: Literal["semantic", "lexical", "hybrid"]
     rerank: bool = Field(strict=True)
     use_hyde: bool = Field(default=False, strict=True,
-        description="Opt in to a hypothetical passage for dense retrieval only when it helps bridge wording differences.")
+        description="During replanning only, opt in for hybrid or semantic searches when wording differences likely caused a miss.")
     source: str | None = Field(default=None, min_length=1, max_length=250)
     page: int | None = Field(default=None, ge=1, le=100000)
 
