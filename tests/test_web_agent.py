@@ -197,6 +197,11 @@ def test_ordered_trace_and_logs(client, caplog):
     assert client.get(path).status_code == 401
     assert client.get(path,headers=B).status_code == 404
     events = client.get(path,headers=A).json()
+    timings = [e for e in events if e["stage"] == "Processing time"]
+    assert [e["name"] for e in timings] == ["Planning", "calculate_benefit", "calculate_benefit", "Output checks"]
+    assert [e["step"] for e in timings if "step" in e] == [1, 2]
+    assert all(e["elapsed_ms"] >= 0 for e in timings)
+    assert result["timings"][1]["parts"] == timings[1]["parts"]
     pairs = [e for e in events if e["stage"].startswith("TOOL_")]
     assert [e["order"] for e in pairs] == [1,1,2,2]
     assert pairs[0]["parameters"] == {"amount":"[withheld]", "percent":5}

@@ -85,7 +85,8 @@ def ranked(args, rag, snapshot, *, stats=None, dense_query=None, original=None):
                     extra_candidates=added, rerank_on_original=args.rerank)
     if args.rerank and args.scheme and args.strategy != "semantic" and index:
         from .shared_chunks import matched_ids
-        ids = matched_ids(args.scheme, version)
+        with audit.measure("Catalogue lookup"):
+            ids = matched_ids(args.scheme, version)
         ids.difference_update(h["chunk_id"] for h in hits)
         eligible = p._filter_index_by_metadata([c for c in index if c.chunk_id in ids], filters)
         hints = [dict(chunk_id=c.chunk_id, source=c.source, metadata=c.metadata,
@@ -93,7 +94,8 @@ def ranked(args, rag, snapshot, *, stats=None, dense_query=None, original=None):
                  for c in eligible if safe(c.text)][:min(k, 5)]
         audit.event("Catalogue hints", candidates=len(hints), version=version)
         hits = [*hits, *hints]
-    clean_hits = [h for h in hits if all(safe(h[key]) for key in ("text", "source", "chunk_id"))]
+    with audit.measure("Passage safety checks"):
+        clean_hits = [h for h in hits if all(safe(h[key]) for key in ("text", "source", "chunk_id"))]
     if stats is not None:
         stats["quarantined"] = len(hits) - len(clean_hits)
     hits = clean_hits
@@ -119,9 +121,10 @@ async def dense_expansion(args, agent):
     dense = None
     try:
         # Leave time for ordinary retrieval if the optional draft times out.
-        draft, cost = await asyncio.wait_for(
-            p.draft_hypothetical_query(args.query, rag_settings=rag, system_prompt=agent.limits.hyde_system_prompt),
-            timeout=min(10., agent.timeout / 2, agent.remaining() / 2))
+        with audit.measure("HyDE"):
+            draft, cost = await asyncio.wait_for(
+                p.draft_hypothetical_query(args.query, rag_settings=rag, system_prompt=agent.limits.hyde_system_prompt),
+                timeout=min(10., agent.timeout / 2, agent.remaining() / 2))
         info["cost_usd"] = cost
         if not draft or draft == args.query:
             info["outcome"] = "unchanged"
@@ -143,7 +146,8 @@ async def search(args, agent=None):
     rag = agent.settings.rag if agent else load_settings().rag
     snapshot = agent.snapshot if agent else None
     if snapshot is None or (not snapshot[0] and args.strategy != "semantic"):
-        loaded = await asyncio.to_thread(load_index, rag, args.strategy)
+        with audit.measure("Index loading"):
+            loaded = await asyncio.to_thread(load_index, rag, args.strategy)
         if snapshot is not None and loaded[1] != snapshot[1]:
             raise RuntimeError("Corpus changed during agent turn")
         snapshot = loaded
@@ -201,16 +205,18 @@ async def synthesize(question, searches, evidence, settings):
         raw = " ".join(f"{p._sentence_summary(h['text'], max_sentences=1)} [{h['chunk_id']}]"
                        for h in evidence[:2])
     else:
-        response = await p._client.chat.completions.create(
-            model=gen.model, messages=[{"role":"system","content":system},{"role":"user","content":prompt}],
-            **({"temperature":gen.temperature} if gen.temperature is not None else {}))
+        with audit.measure("Answer generation"):
+            response = await p._client.chat.completions.create(
+                model=gen.model, messages=[{"role":"system","content":system},{"role":"user","content":prompt}],
+                **({"temperature":gen.temperature} if gen.temperature is not None else {}))
         raw = (response.choices[0].message.content or "").strip()
         if response.usage and gen.model in p.PRICE_INPUT_PER_1M:
             cost = p._compute_rag_cost(gen.model,response.usage.prompt_tokens,response.usage.completion_tokens)
         else:
             cost = None
-    text = p.normalize_citations(raw,evidence) if settings.rag.normalize_answer_citations else raw
-    check = p.validate_citations(text,evidence)
+    with audit.measure("Citation validation"):
+        text = p.normalize_citations(raw,evidence) if settings.rag.normalize_answer_citations else raw
+        check = p.validate_citations(text,evidence)
     reason = "answered" if check["valid"] else "citation_rejected"
     if not text or text.lower().rstrip(".")=="i don't know":
         reason = "evidence_insufficient"

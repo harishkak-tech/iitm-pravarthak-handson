@@ -88,6 +88,25 @@ def percentile(values, fraction):
     return values[low] + (values[min(low + 1, len(values) - 1)] - values[low]) * (position - low)
 
 
+def timing_summary(rows):
+    """Per-invocation distributions. Never sum child times into inclusive node times."""
+    samples = {}
+    for row in rows:
+        for timing in row.get("agent_diagnostics", {}).get("timings", []):
+            stage = timing["name"]
+            samples.setdefault((stage, None), []).append(timing["elapsed_ms"])
+            for part in timing["parts"]:
+                samples.setdefault((stage, part["name"]), []).append(part["elapsed_ms"])
+        if row.get("judge_seconds") is not None:
+            samples.setdefault(("Evaluation judge", None), []).append(row["judge_seconds"] * 1000)
+    return [
+        dict(stage=stage, part=part, count=len(times), total_ms=sum(times),
+             mean_ms=sum(times) / len(times), p50_ms=percentile(times, .5),
+             p95_ms=percentile(times, .95))
+        for (stage, part), times in sorted(samples.items(), key=lambda item: (item[0][0], item[0][1] or ""))
+    ]
+
+
 def compute_kpis(rows: list[dict]) -> dict:
     def rate(flags):
         return {"numerator": sum(flags), "denominator": len(flags),
@@ -103,6 +122,7 @@ def compute_kpis(rows: list[dict]) -> dict:
     use_rag_seconds = bool(rows) and all(r.get("rag_seconds", 0) > 0 for r in rows)
     latencies = [r["rag_seconds"] if use_rag_seconds else r["elapsed_seconds"] for r in rows]
     return {
+        "processing_times": timing_summary(rows),
         **({"hyde_usage": rate(hyde)} if hyde else {}),
         "task_success": rate([r["pass_fail"] and outcome(r) != "failed" for r in rows]),
         "execution_failure": rate([outcome(r) == "failed" for r in rows]),

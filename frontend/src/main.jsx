@@ -12,6 +12,7 @@ import MetadataReview from './MetadataReview.jsx';
 import TracePanel, {PlanningDetails} from './TracePanel.jsx';
 import ExtractionTest from './ExtractionTest.jsx';
 import AgentPanel from './AgentPanel.jsx';
+import { RunTimings, StepTimings } from './Timings.jsx';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
 
@@ -317,6 +318,7 @@ function SavedRunDetails({ run }) {
       <div className="kpi"><span>Response latency</span><strong>p50 {number(kpis.latency_p50_seconds, ' s')}</strong><small>p95 {number(kpis.latency_p95_seconds, ' s')}</small></div>
       <div className="kpi"><span>{run.settings?.golden?.mode === 'agentic' ? 'Mean agent cost' : 'Mean generation cost'}</span><strong>{Number.isFinite(kpis.mean_generation_cost_usd) ? `$${kpis.mean_generation_cost_usd.toFixed(6)}` : 'Not recorded'}</strong><small>{kpis.incomplete_cost_rows ? 'Incomplete pricing for ' + kpis.incomplete_cost_rows + ' questions' : 'USD per question'}</small></div>
     </div><p>Latency measure: {kpis.latency_measure || 'Not recorded'}. Missing metrics were not recorded for this run.</p>
+    <RunTimings rows={kpis.processing_times} />
     <h3>Settings used · Run {run.id}</h3><p>Saved snapshot from this evaluation.</p>
     <p>Golden set: {run.golden_path} · Corpus: {run.corpus_dir} · Question limit: {run.entry_limit ?? 'All'}</p>
     <div className="table-wrap"><table><thead><tr><th>Setting</th><th>Value</th></tr></thead><tbody>
@@ -471,7 +473,7 @@ function RunBrowser({ runs, golden, token, onError, jobs, rejudge, blocked, dirt
     <details><summary>Full saved run JSON</summary><Json value={run} /></details>
     <label htmlFor={`search-${golden}`}>Search questions, answers or judge reasoning</label><input id={`search-${golden}`} value={search} onChange={e => setSearch(e.target.value)} />
     {golden && <><label htmlFor="result-status">Result status</label><select id="result-status" value={status} onChange={e => setStatus(e.target.value)}>{['All', 'Failed', 'Passed'].map(item => <option key={item}>{item}</option>)}</select></>}
-    <p aria-live="polite">{loading ? 'Loading results…' : `Showing ${filtered.length} of ${rows.length} results`}</p>{filtered.map((row, index) => <details key={row.id ?? index}><summary>{golden ? (row.pass_fail ? 'Passed · ' : 'Failed · ') : ''}{row.question || row.text || row.id}</summary><Markdown>{row.answer_text || row.content || ''}</Markdown><PlanningDetails planning={row.agent_diagnostics?.planning}/><details><summary>Full result JSON</summary><Json value={row} /></details></details>)}
+    <p aria-live="polite">{loading ? 'Loading results…' : `Showing ${filtered.length} of ${rows.length} results`}</p>{filtered.map((row, index) => <details key={row.id ?? index}><summary>{golden ? (row.pass_fail ? 'Passed · ' : 'Failed · ') : ''}{row.question || row.text || row.id}</summary><Markdown>{row.answer_text || row.content || ''}</Markdown><StepTimings diagnostics={row.agent_diagnostics} judgeSeconds={row.judge_seconds}/><PlanningDetails planning={row.agent_diagnostics?.planning}/><details><summary>Full result JSON</summary><Json value={row} /></details></details>)}
   </div>;
 }
 

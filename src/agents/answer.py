@@ -41,6 +41,7 @@ async def agent_answer(question, *, settings=None, history=None, public=False, e
         "steps": [{"tool": s.tool, "args": audit.arguments(s.args)} for s in state["steps"]],
         "assessments": state.get("assessments", []),
         "execution": agent.trace,
+        "timings": agent.timings,
         "planner": agent.provider.usage,
         "planning": agent.planning,
         "cost_incomplete": None in costs,

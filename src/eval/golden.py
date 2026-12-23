@@ -68,6 +68,7 @@ class GoldenEvalRow(BaseModel):
     cache_similarity: float | None = None
     answer_reason: str = ""
     agent_diagnostics: dict[str, Any] = Field(default_factory=dict)
+    judge_seconds: float | None = None
     prompt_tokens_by_section: dict[str, Any] = Field(default_factory=dict)
     metric_scores: dict[str, float] = Field(default_factory=dict)
     raw_answer: str = ""
@@ -380,6 +381,7 @@ async def evaluate_golden_set(
                     cost_usd=cost_usd,
                     retries=retries,
                     elapsed_seconds=elapsed,
+                    judge_seconds=judge_seconds,
                     pass_fail=passed,
                     judge_accuracy=judge.accuracy,
                     judge_groundedness=judge.groundedness,

@@ -170,6 +170,17 @@ def test_real_golden_runner_isolates_turns_and_saves_plans(corpus,tmp_path,monke
         assert row["agent_diagnostics"]["steps"][0]["args"]["strategy"]=="lexical"
         assert row["agent_diagnostics"]["assessments"][0]["decision"]=="finalize"
     assert run["summary"]["total_retrieval_seconds"]>0
+    metrics = {(s["stage"], s["part"]): s for s in run["summary"]["kpis"]["processing_times"]}
+    # Each search scores both the planned query and the original wording.
+    assert metrics["policy", None]["count"] == 2
+    assert metrics["policy", "BM25 scoring"]["count"] == 4
+    assert metrics["Evaluation judge", None]["count"] == 2
+    assert metrics["Answer synthesis", "Citation validation"]["count"] == 2
+    for row in rows:
+        timings = row["agent_diagnostics"]["timings"]
+        assert [t["name"] for t in timings] == [
+            "Planning", "policy", "Evidence assessment", "Answer synthesis", "Output checks"]
+        assert row["judge_seconds"] >= 0
 
 
 def test_paired_comparison_uses_separate_paths(corpus, tmp_path, monkeypatch):
@@ -701,6 +712,10 @@ def test_selective_hyde_on_followup_with_cost_and_trace(corpus, monkeypatch):
         answer = asyncio.run(agent_answer(query, settings=cfg))
     assert searches == [(query, None), (query, draft), (query, draft)]
     assert len(drafts) == 1 and answer.sources == ["id"]
+    calls = [t for t in answer.agent_diagnostics["timings"] if t["name"] == "policy"]
+    assert [t["round"] for t in calls] == [1, 2]
+    assert [p["attempt"] for p in calls[1]["parts"] if p["name"] == "Tool attempt"] == [1, 2]
+    assert sum(p["name"] == "HyDE" for t in calls for p in t["parts"]) == 1
     cost = p._compute_rag_cost(cfg.rag.retrieval.hypothetical_retrieval_model, 100, 30)
     assert cost > 0 and answer.cost_usd == cost
     from src.eval.rag_metrics import compute_kpis

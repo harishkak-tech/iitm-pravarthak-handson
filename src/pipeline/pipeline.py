@@ -33,6 +33,7 @@ from threading import RLock
 from typing import Any, Callable
 
 from pydantic import BaseModel, Field
+from src.retrieval_trace import measure
 
 from .logging_config import get_logger
 from .semantic_cache import SemanticCache
@@ -464,6 +465,7 @@ def _get_cross_encoder(model_name: str) -> Any:
     return model
 
 
+@measure("Reranking")
 def rerank_with_cross_encoder(
     query: str,
     candidates: list[dict[str, Any]],
@@ -551,6 +553,7 @@ def _tokenize(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
+@measure("BM25 scoring")
 def bm25_scores(
     query: str,
     index: list[Chunk],
@@ -596,6 +599,7 @@ def bm25_scores(
     return scores
 
 
+@measure("Rank fusion")
 def rrf_fuse(ranked_lists: list[list[str]], *, rrf_k: int = 60) -> dict[str, float]:
     """Fuse ranked chunk IDs with Reciprocal Rank Fusion."""
     if rrf_k <= 0:
@@ -1060,9 +1064,11 @@ def retrieve_from_qdrant(
 
     rag = rag_settings or load_settings().rag
     client = get_qdrant_client(rag)
+    with measure("Query embedding"):
+        vector = embed(query, model_name=rag.embedding.model_name)
     query_kwargs: dict[str, Any] = {
         "collection_name": collection_name,
-        "query": embed(query, model_name=rag.embedding.model_name),
+        "query": vector,
         "limit": k,
     }
     query_filter = _build_qdrant_filter(metadata_filters)
@@ -1070,8 +1076,9 @@ def retrieve_from_qdrant(
         query_filter = live_filter(query_filter)
     if query_filter is not None:
         query_kwargs["query_filter"] = query_filter
-    results = _qdrant_read(client, "query_points", retries=rag.qdrant.read_retries,
-                           **query_kwargs).points
+    with measure("Qdrant search"):
+        results = _qdrant_read(client, "query_points", retries=rag.qdrant.read_retries,
+                               **query_kwargs).points
     # A matching point already proves this snapshot is published. Only make
     # an extra network request when an empty result needs diagnosing.
     if not results and rag.qdrant.versioned_ingestion_enabled and metadata_filters and "kb_version" in metadata_filters:
@@ -1215,16 +1222,18 @@ def retrieve(
     index = _filter_index_by_metadata(index, metadata_filters)
     if not index:
         return []
-    q_vec = embed(dense_query or query, model_name=rag.embedding.model_name)
-    semantic_scores = [
-        _cosine(
-            q_vec,
-            chunk.vector
-            if chunk.vector is not None
-            else embed(chunk.text, model_name=rag.embedding.model_name),
-        )
-        for chunk in index
-    ]
+    with measure("Query embedding"):
+        q_vec = embed(dense_query or query, model_name=rag.embedding.model_name)
+    with measure("Local vector search"):
+        semantic_scores = [
+            _cosine(
+                q_vec,
+                chunk.vector
+                if chunk.vector is not None
+                else embed(chunk.text, model_name=rag.embedding.model_name),
+            )
+            for chunk in index
+        ]
     if strategy == "semantic":
         scored = [
             (semantic_score, semantic_score, 0.0, chunk)

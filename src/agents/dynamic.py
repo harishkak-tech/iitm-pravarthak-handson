@@ -232,12 +232,13 @@ async def propose(payload, meter=None):
             system += "\n\nHyDE is unavailable for this plan. Omit use_hyde."
         specs = {name: TOOLS[name].description for name in payload["enabled_tools"]}
         system += "\n\nEnabled tools:\n" + json.dumps(specs)
-    async with AsyncOpenAI(timeout=15, max_retries=0) as client:
-        response = await client.chat.completions.create(
-            model=os.getenv("M3_PLANNER_MODEL", "gpt-4o-mini"),
-            messages=[{"role": "system", "content": system},
-                      {"role": "user", "content": json.dumps(payload)}],
-            response_format=response_format(payload), max_completion_tokens=1500)
+    with audit.measure("Model request"):
+        async with AsyncOpenAI(timeout=15, max_retries=0) as client:
+            response = await client.chat.completions.create(
+                model=os.getenv("M3_PLANNER_MODEL", "gpt-4o-mini"),
+                messages=[{"role": "system", "content": system},
+                          {"role": "user", "content": json.dumps(payload)}],
+                response_format=response_format(payload), max_completion_tokens=1500)
     if meter is not None and response.usage:
         from src.pipeline.pipeline import PRICE_INPUT_PER_1M, _compute_rag_cost
         model = os.getenv("M3_PLANNER_MODEL", "gpt-4o-mini")

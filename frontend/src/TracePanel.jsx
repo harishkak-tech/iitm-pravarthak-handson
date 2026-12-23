@@ -1,5 +1,6 @@
 import React, {useState, useEffect} from 'react';
 import {request} from './api.js';
+import {StepTimings} from './Timings.jsx';
 
 export function PlanningDetails({planning}) {
   if (!planning?.proposals && !planning?.failure) return null;
@@ -96,11 +97,12 @@ export default function TracePanel({token,onExpired,diagnostics=false}) {
       <h4>{active.question}</h4>
       <p>{active.channel} / {active.status} / {active.elapsed.toFixed(2)} s</p>
       <small>Trace ID {active.id}</small>
+      <StepTimings timings={events.filter(event => event.stage === 'Processing time')}/>
       <PlanningDetails planning={{...proposed, failure}}/>
       {diagnostics && !proposed && <p>No pre-validation proposal recorded for this request.</p>}
       <Calls events={events}/>
       <h4>Timeline</h4>
-      <ol>{events.map((event,i)=><Stage event={event} key={i}/>)}</ol>
+      <ol>{events.filter(event => event.stage !== 'Processing time').map((event,i)=><Stage event={event} key={i}/>)}</ol>
       <details><summary>JSON log</summary><pre>{JSON.stringify(events,null,2)}</pre></details>
     </> : <>
       <p>Latest 100 traces from public requests, M3 golden runs and this admin session within eight hours.</p>

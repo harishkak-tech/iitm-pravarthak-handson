@@ -61,7 +61,7 @@ def render_report(db: Path, run_id: int) -> tuple[str, int]:
             "document", "source_documents", "answerability", "evaluation_type", "selected_document",
             "retrieval_hit", "abstained", "answer_reason", "judge_accuracy", "judge_groundedness",
             "judge_format", "judge_overall", "judge_pass", "citation_validation", "cache_hit",
-            "agent_diagnostics", "kb_version", "rag_seconds", "elapsed_seconds", "cost_usd", "discarded_ids")})
+            "agent_diagnostics", "kb_version", "rag_seconds", "judge_seconds", "elapsed_seconds", "cost_usd", "discarded_ids")})
         lines += [block(json.dumps(diagnostics, ensure_ascii=False, indent=2)), ""]
         for title, value in (
             ("Question", record["question"]), ("Expected answer / behaviour", row.get("expected_behavior")),

@@ -68,6 +68,7 @@ class Agent:
         self.hyde_draft = None
         self.snapshot = None
         self.intervals = []
+        self.timings = []
         self.session, self.provider = session, provider or PlannerMeter()
         self.tools = dict(TOOLS if tools is None else tools)
         if self.tools.get("policy") is TOOLS["policy"]:
@@ -108,7 +109,9 @@ class Agent:
                 result.append(step)
         return result[:self.limits.max_calls-len(previous)]
 
+    @audit.timed_node("Planning")
     async def prepare(self, state):
+        self.timings.clear()
         self.progress("planning")
         self.trace.clear()
         self.intervals.clear()
@@ -191,7 +194,8 @@ class Agent:
                     return failure("execution_failed")
                 if not tool.idempotent or retry == self.limits.max_retries:
                     break
-                await asyncio.sleep(0.1 * 2**retry)
+                with audit.measure("Retry delay"):
+                    await asyncio.sleep(0.1 * 2**retry)
             breaker.failures += 1
             if breaker.failures >= 3:
                 breaker.until = self.clock() + 30
@@ -199,6 +203,7 @@ class Agent:
         finally:
             breaker.probing = False
 
+    @audit.timed_node("Tool")
     async def execute(self, state):
         results = state["results"]
         step = state["steps"][len(results)]
@@ -240,6 +245,7 @@ class Agent:
             status = "completed"
         return {"results": results + [result], "status": status}
 
+    @audit.timed_node("Evidence assessment")
     async def assess(self, state):
         """Week 16 observation loop with Week 17 bounded reflection."""
         steps = state["steps"]
@@ -272,7 +278,8 @@ class Agent:
         retries = min(1, self.limits.max_retries)
         for attempt in range(retries + 1):
             try:
-                raw = await asyncio.wait_for(self.provider(payload), self.remaining())
+                with audit.measure("Assessment attempt", attempt=attempt + 1):
+                    raw = await asyncio.wait_for(self.provider(payload), self.remaining())
                 if isinstance(raw, EvidenceAssessment):
                     requests = raw.decision.retrieve_more if isinstance(raw.decision, RetrieveMore) else []
                     details.update(coverage="retrieve_more" if requests else raw.decision,
@@ -315,6 +322,7 @@ class Agent:
         return {**decision("retrieve", passages=len(evidence)), "status":"replan",
                 "suggestions":[{k: v for k, v in step.args.items() if k != "use_hyde"} for step in extra]}
 
+    @audit.timed_node("Replanning")
     async def replan(self, state):
         """Call the same planner without resetting the turn, deadline or evidence."""
         previous = state["steps"]
@@ -391,6 +399,7 @@ class Agent:
             update.update(answer="", final={})
         return update
 
+    @audit.timed_node("Answer synthesis")
     async def synthesize(self, state):
         evidence = retrieval.collect(state["results"], self.limits.evidence_chars)
         queries = [s.args["query"] for s in state["steps"] if s.tool=="policy"]
@@ -424,8 +433,8 @@ class Agent:
             result["status"] = "replan"
         return result
 
-    @staticmethod
-    def finish(state):
+    @audit.timed_node("Output checks")
+    async def finish(self, state):
         if not state["steps"] or (state.get("answer") and state["status"]!="completed"):
             return {"answer": state["answer"]}
         parts = []

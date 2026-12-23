@@ -195,7 +195,7 @@ async def execute_turn(owner, turn, payload):
                 (rid,owner,time.time(),result["status"],result.get("planner"),turn.elapsed,
                  len(calls),sum(not r.error for r in calls),cost,result["status"]=="escalated"))
             db.execute("INSERT INTO agent_traces VALUES(?,?)", (rid,json.dumps(turn.agent.trace)))
-        return dict(trace=turn.agent.trace, id=rid, status=result["status"], answer=result["answer"], plan=plan,
+        return dict(trace=turn.agent.trace, timings=turn.agent.timings, id=rid, status=result["status"], answer=result["answer"], plan=plan,
                     planner=result.get("planner"), elapsed=turn.elapsed,
                     sources=answer_sources(result))
     finally:

@@ -6,10 +6,58 @@ import sqlite3
 import time
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
+from functools import wraps
 from uuid import uuid4
 
 _active = ContextVar("retrieval_trace", default=None)
+_parts = ContextVar("agent_timing_parts", default=None)
+_attempt = ContextVar("agent_timing_attempt", default=None)
 log = logging.getLogger(__name__)
+
+
+@contextmanager
+def measure(name, *, attempt=None):
+    """Record a substep inside the current agent node, including in to_thread workers."""
+    parts = _parts.get()
+    if parts is None:
+        yield
+        return
+    token = _attempt.set(attempt) if attempt is not None else None
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        part = {"name": name, "elapsed_ms": round((time.perf_counter() - started) * 1000, 3)}
+        if _attempt.get() is not None:
+            part["attempt"] = _attempt.get()
+        if token is not None:
+            _attempt.reset(token)
+        parts.append(part)
+
+
+def timed_node(name):
+    """Measure inclusive node latency without recording prompts or tool arguments."""
+    def decorate(fn):
+        @wraps(fn)
+        async def wrapped(agent, state):
+            parts = []
+            timing = {"name": name, "round": state.get("rounds", 1)}
+            if name == "Tool":
+                index = len(state["results"])
+                timing.update(name=state["steps"][index].tool, step=index + 1)
+            token = _parts.set(parts)
+            started = time.perf_counter()
+            try:
+                return await fn(agent, state)
+            finally:
+                _parts.reset(token)
+                # A worker may still finish after a timeout. Freeze the observed parts.
+                timing.update(elapsed_ms=round((time.perf_counter() - started) * 1000, 3),
+                              parts=parts.copy())
+                agent.timings.append(timing)
+                event("Processing time", **timing)
+        return wrapped
+    return decorate
 
 
 def active():
@@ -70,7 +118,8 @@ async def invoke(tool, args, operation, *, attempt=1, fallback=None):
     emit("TOOL_CALL", parameters=arguments(args))
     started = time.perf_counter()
     try:
-        result = await operation()
+        with measure("Tool attempt", attempt=attempt):
+            result = await operation()
     except BaseException as exc:
         emit("TOOL_RESPONSE", outcome="error", error=type(exc).__name__,
              elapsed_ms=round((time.perf_counter()-started)*1000))

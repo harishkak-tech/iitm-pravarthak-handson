@@ -32,6 +32,7 @@ async def rejudge(path, run_id, settings, progress):
 
     async def score(row):
         enabled = config["citation_grounding_enabled"]
+        judge_start = perf_counter()
         result = await judge_answer(
             question=row["question"], expected_behavior=row["expected_behavior"],
             candidate_answer=row["answer_text"], answerability=row["answerability"],
@@ -39,6 +40,7 @@ async def rejudge(path, run_id, settings, progress):
             source_context=judge_context(row["evidence"], row.get("citation_validation", {}), enabled),
             model=config["model"], use_fake=config["use_fake"], rubric=config["rubric"],
         )
+        row["judge_seconds"] = perf_counter() - judge_start
         completed = outcome(row) != "failed"
         row.update(pass_fail=result.passed and completed, judge_pass=result.passed, judge_accuracy=result.accuracy,
                    judge_groundedness=result.groundedness, judge_format=result.format,

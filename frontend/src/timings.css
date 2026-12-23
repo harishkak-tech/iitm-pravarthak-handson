@@ -1,0 +1,7 @@
+.timings { margin: 1rem 0; }
+.timings table { width: 100%; font-variant-numeric: tabular-nums; }
+.timings th[scope="row"] { text-align: left; text-transform: capitalize; }
+.timings tr > :last-child { text-align: right; white-space: nowrap; }
+.timings .timingPart > * { font-size: .9rem; background: transparent; color: #465d56; font-weight: 400; }
+.timings .timingPart > :first-child:not(:empty),
+.timings .timingPart > :empty + td { padding-left: 2rem; }
