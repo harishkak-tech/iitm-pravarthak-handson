@@ -52,7 +52,7 @@ def test_graph_and_raw_share_context(tmp_path):
 def test_planner_cannot_override_amount_or_approval():
     async def bad(payload):
         return [{"tool": "calculate_benefit", "args": {"amount": "900", "percent": "10"}, "confidence": 1}]
-    state = asyncio.run(run_graph("10% of 100", Agent(provider=bad)))
+    state = asyncio.run(run_graph("10% of 100 subsidy", Agent(provider=bad)))
     assert state["status"] == "blocked" and not state["results"]
 
     async def external(payload):
@@ -66,9 +66,14 @@ def test_followup_uses_structured_context(tmp_path, monkeypatch):
 
     async def search(args, agent):
         assert args.query == "Is PMEGP available in urban areas?"
-        return tools.Result(text="No matches")
+        return tools.Result(text="Overview", evidence=[
+            dict(text="Urban areas are covered.", chunk_id="p1", source="doc")])
+
+    async def synthesize(*args):
+        return dict(content="Urban areas are covered.", sources=["p1"], reason="answered", cost=0, elapsed=0)
 
     monkeypatch.setattr(retrieval, "search", search)
+    monkeypatch.setattr(retrieval, "synthesize", synthesize)
     s = Session("a", path=tmp_path/"test.db")
     s.save("Explain PMEGP", "Overview", {"scheme": "PMEGP"})
     seen = []

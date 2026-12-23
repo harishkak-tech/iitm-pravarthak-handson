@@ -79,7 +79,7 @@ def test_one_time_approval(client,monkeypatch):
 
 def test_evaluation_is_separate(client, monkeypatch):
     from scripts import eval_m3
-    monkeypatch.setattr(eval_m3, "CASES", [("10% of 100", "completed", None, "10.00", [calculation(10, 100)])])
+    monkeypatch.setattr(eval_m3, "CASES", [("10% of 100 subsidy", "completed", None, "10.00", [calculation(10, 100)])])
     assert client.post(url+"/evaluate").status_code == 401
     assert client.post(url+"/evaluate", headers=A).json()["summary"]["task_success"] == 1
     assert not client.get(url,headers=A).json()["runs"]
@@ -89,7 +89,7 @@ def test_disable_and_expire(client):
     sid=str(uuid4())
     assert ask(client,sid,"latest PMEGP",enabled=[])["status"]=="blocked"
     client.responses.extend([fixed_response(calculation(5, 100)), fixed_response(WEB)])
-    assert ask(client,sid,"5% of 100",memory=False)["status"]=="completed"
+    assert ask(client,sid,"5% of 100 subsidy",memory=False)["status"]=="completed"
     assert not client.get(url,headers=A).json()["conversations"]
     token=ask(client,sid,"latest PMEGP")["pending"]["ticket"]
     next(iter(web_agent.turns.values())).expires=0
@@ -114,11 +114,11 @@ def test_model_controls_routing_even_for_legacy_client(client, monkeypatch):
                  "confidence": 0.4}]
 
     monkeypatch.setattr(web_agent.PlannerMeter, "__call__", choose)
-    result = ask(client, str(uuid4()), "10% of 100", model=False, enabled=["policy"])
+    result = ask(client, str(uuid4()), "10% of 100 subsidy", model=False, enabled=["policy"])
     assert seen[0]["enabled_tools"] == ["policy"]
     assert result["status"] == "completed" and result["plan"] == ["policy", "policy"]
     assert any(p.get("phase") == "replan" for p in seen)
-    assert searches == ["Explain subsidy limits", "10% of 100"]
+    assert searches == ["Explain subsidy limits", "10% of 100 subsidy"]
 
 
 def test_planner_outage_never_runs_keyword_route(client, monkeypatch):
@@ -126,7 +126,7 @@ def test_planner_outage_never_runs_keyword_route(client, monkeypatch):
         raise TimeoutError("private provider error")
 
     monkeypatch.setattr(web_agent.PlannerMeter, "__call__", unavailable)
-    result = ask(client, str(uuid4()), "10% of 100")
+    result = ask(client, str(uuid4()), "10% of 100 subsidy")
     assert result["status"] == "blocked" and result["plan"] == []
     assert "Planner unavailable" in result["answer"]
     assert "private" not in result["answer"]
@@ -148,7 +148,7 @@ def test_new_chat_and_clear_isolate_planner_context(client):
             client.delete(url+"/sessions/"+old, headers=A).raise_for_status()
             assert client.get(url+"/sessions/"+old, headers=A).json() == {"context": {}, "messages": []}
         client.responses.append(capture)
-        assert ask(client, sid, "5% of 100")["status"] == "completed"
+        assert ask(client, sid, "5% of 100 subsidy")["status"] == "completed"
         assert seen[-1]["history"] == []
         assert seen[-1]["summary"] == {"amount": "100", "percent": "5"}
     assert len(client.get(url+"/sessions/"+new, headers=A).json()["messages"]) == 1
@@ -192,7 +192,7 @@ def test_ordered_trace_and_logs(client, caplog):
     import json
     sid = str(uuid4())
     client.responses.append(fixed_response(calculation(5, 100), calculation(5, 100)))
-    result = ask(client, sid, "5% of 100")
+    result = ask(client, sid, "5% of 100 subsidy")
     path = url+"/traces/"+result["trace_id"]
     assert client.get(path).status_code == 401
     assert client.get(path,headers=B).status_code == 404
@@ -256,3 +256,16 @@ def test_trace_failure_and_redaction(client, caplog):
     assert events[2]["hits"][0]["kept"]
     assert "private error details" not in caplog.text and "abc123" not in caplog.text
     assert client.get(url+"/traces", headers=A).json()[0]["question"] == "[withheld]"
+
+
+def test_scope_rejection_has_no_plan_or_saved_turn(client):
+    sid = str(uuid4())
+    async def reject(payload):
+        return "out_of_scope"
+
+    client.responses.append(reject)
+    result = ask(client, sid, "Tell me a joke")
+    assert result["planner"] == "model" and result["plan"] == []
+    assert result["trace"] == [] and not result["sources"]
+    assert "eligibility" in result["answer"]
+    assert client.get(url+"/sessions/"+sid, headers=A).json() == {"context": {}, "messages": []}

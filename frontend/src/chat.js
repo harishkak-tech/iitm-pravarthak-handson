@@ -1,6 +1,14 @@
 export const ttl = 30 * 60 * 1000;
 const key = 'policy-chat-v1';
 
+export function sendOnEnter(event) {
+  if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+      event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+  event.preventDefault();
+  const input = event.currentTarget;
+  if (!event.repeat && !input.disabled && input.value.trim()) input.form.requestSubmit();
+}
+
 export function readChat(now = Date.now()) {
   try {
     const chat = JSON.parse(sessionStorage.getItem(key));

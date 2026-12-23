@@ -40,7 +40,7 @@ CASES = [
      [("discover_schemes", {"terms": ["women"]})]),
     ("List schemes for businesses", "completed", "36_PM", "SVANidhi",
      [("discover_schemes", {"terms": ["business"]})]),
-    ("Calculate 15% of 200000", "completed", None, "30000.00", [calculation(15, 200000)]),
+    ("Calculate 15% of 200000 subsidy", "completed", None, "30000.00", [calculation(15, 200000)]),
     ("List schemes for urban youth; calculate 5% of 2000", "completed", "09_PMEGP",
      "100.00", [YOUTH, calculation(5, 2000)]),
     ("Latest PMEGP", "escalated", None, "denied", [WEB]),

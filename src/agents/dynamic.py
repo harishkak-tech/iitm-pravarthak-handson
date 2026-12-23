@@ -4,28 +4,33 @@ import os
 import re
 from decimal import Decimal
 from functools import lru_cache
-from typing import Literal, Union
+from typing import Annotated, Literal, Union
 from uuid import uuid4
 
 from pydantic import Field, ValidationError, create_model
 
 from src import retrieval_trace as audit
-from src.agent_prompts import ASSESSMENT_SYSTEM_PROMPT, PLANNER_SYSTEM_PROMPT
+from src.agent_prompts import ASSESSMENT_SYSTEM_PROMPT, PLANNER_SCOPE, PLANNER_SYSTEM_PROMPT, SCOPE_REPLY
 from .planner import Step
 from .session import PRIVATE, AMOUNT, RATE, context_payload, fields
 from .tools import TOOLS, Args, DISCOVERY_KEYWORD, RetrievalQuery
 from .injection_defence import safe
 
 @lru_cache(maxsize=64)
-def plan_model(names):
+def plan_model(names, initial=True):
     """Each variant binds exactly one enabled tool name to its argument type."""
     variants = tuple(create_model(
         f"Call_{name}", __base__=Args,
         **{name: (TOOLS[name].schema, ...)},
         confidence=(float, Field(ge=0, le=1)),
     ) for name in names)
-    return create_model("Plan", __base__=Args,
-                        steps=(list[Union[variants]], Field(min_length=1, max_length=5)))
+    calls = Annotated[list[Union[variants]], Field(min_length=1, max_length=5)]
+    result = calls | Literal["out_of_scope"] if initial else calls
+    return create_model("Plan", __base__=Args, steps=(result, ...))
+
+
+def planner_schema(payload):
+    return plan_model(tuple(payload["enabled_tools"]), initial=payload.get("phase") != "replan")
 
 
 class Request(Args):
@@ -57,12 +62,14 @@ def hyde_allowed(payload):
 def response_format(payload):
     """Mirror local tool types with required, nullable filters for strict outputs."""
     assessing = payload.get("phase") == "assess"
-    model = assessment_model(payload) if assessing else plan_model(tuple(payload['enabled_tools']))
+    model = assessment_model(payload) if assessing else planner_schema(payload)
     schema = model.model_json_schema()
     if assessing:
         array = schema["$defs"]["RetrieveMore"]["properties"]["retrieve_more"]
     else:
         array = schema["properties"]["steps"]
+        if "anyOf" in array:
+            array = next(branch for branch in array["anyOf"] if branch.get("type") == "array")
     array["maxItems"] = min(5, payload["remaining_calls"])
 
     query = schema.get("$defs", {}).get("RetrievalQuery")
@@ -100,6 +107,8 @@ def plan_preview(content, enabled):
         body = json.loads(content)
     except (ValueError, RecursionError):
         return dict(preview, issue="invalid_json")
+    if body == {"steps": "out_of_scope"}:
+        return dict(preview, decision="out_of_scope")
     if not isinstance(body, dict) or not isinstance(body.get("steps"), list):
         return dict(preview, issue="invalid_steps")
     if not body["steps"]:
@@ -148,6 +157,11 @@ def validation_fields(exc, proposals=()):
                           for e in errors)
     for err in errors:
         loc = err["loc"]
+        if loc[:1] == ("steps",) and len(loc) > 1:
+            if str(loc[1]).startswith("literal["):
+                continue
+            if str(loc[1]).startswith("list["):
+                loc = loc[:1] + loc[2:]
         if loc[:1] == ("decision",) and len(loc) > 1:
             # Keep the actual field path without Pydantic's union branch labels.
             if (loc[1] == "RetrieveMore") != object_decision:
@@ -225,6 +239,8 @@ async def propose(payload, meter=None):
                 "top_k up to max_top_k, changing strategy or disabling reranking. Respect "
                 "remaining_calls. Return only new searches."
             )
+        else:
+            system += "\n\n" + PLANNER_SCOPE
         if hyde_allowed(payload):
             system += ("\n\nUse HyDE only if a wording mismatch likely caused the miss. "
                        "Otherwise set use_hyde to false.")
@@ -266,7 +282,9 @@ async def propose(payload, meter=None):
         else:
             meter.planning.update(preview)
             audit.agent_event("Proposed plan", meter.log_context, **preview)
-    plan = plan_model(tuple(payload["enabled_tools"])).model_validate_json(content)
+    plan = planner_schema(payload).model_validate_json(content)
+    if plan.steps == "out_of_scope":
+        return plan.steps
     steps = []
     for call in plan.steps:
         name, = call.model_fields_set - {"confidence"}
@@ -325,6 +343,8 @@ async def prepare_turn(question, session, provider, tools=TOOLS, limits=None):
         raise PlanningError("Invalid tool plan. No tools ran.") from exc
     except Exception as exc:
         raise PlanningError("Planner unavailable. Check OpenAI configuration or retry. No tools ran.") from exc
+    if raw == "out_of_scope":
+        return [], context, [], "out_of_scope", SCOPE_REPLY
     try:
         steps = validate(raw, question, context)
     except (ValueError, KeyError, TypeError) as exc:

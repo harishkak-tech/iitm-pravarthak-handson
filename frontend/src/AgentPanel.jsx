@@ -4,6 +4,7 @@ import {chatCommand} from './chat.js';
 import './agent.css';
 import {PlanningDetails} from './TracePanel.jsx';
 import {StepTimings} from './Timings.jsx';
+import ChatInput from './ChatInput.jsx';
 
 const labels = {
   discover_schemes:'Scheme discovery', calculate_benefit:'Benefit calculator',
@@ -124,10 +125,9 @@ export default function AgentPanel({token,onExpired,activeChat}) {
         <div className="agentLine"><button disabled={busy} onClick={()=>action(()=>submit(true))}>Approve this step</button>
         <button disabled={busy} className="quiet" onClick={()=>action(()=>submit(false))}>Reject</button></div></div> :
       <form onSubmit={e=>{e.preventDefault();action(()=>submit())}}>
-        <textarea aria-label="Agent question" placeholder="Ask a question or follow up…" maxLength={1000} disabled={busy}
+        <ChatInput aria-label="Agent question" placeholder="Ask a question or follow up…" maxLength={1000} disabled={busy}
           value={question} onChange={e=>setQuestion(e.target.value)}/>
-        <div className="form-footer"><span>Type "clear history" or "new chat". {memory?'Last 10 turns · 30 min inactivity limit':'Memory off'}</span>
-        <button disabled={busy||!question.trim()}>Send</button></div></form>}
+        <div className="form-footer"><span>Enter to send · Shift+Enter for a new line. Type "clear history" or "new chat". {memory?'Last 10 turns · 30 min inactivity limit':'Memory off'}</span></div></form>}
     </>}
     {data&&view==='Run metrics'&&<>
       <details><summary>Offline evaluation</summary>

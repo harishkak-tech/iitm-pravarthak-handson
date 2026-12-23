@@ -12,6 +12,7 @@ import MetadataReview from './MetadataReview.jsx';
 import TracePanel, {PlanningDetails} from './TracePanel.jsx';
 import ExtractionTest from './ExtractionTest.jsx';
 import AgentPanel from './AgentPanel.jsx';
+import ChatInput from './ChatInput.jsx';
 import { RunTimings, StepTimings } from './Timings.jsx';
 
 const Json = ({ value }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
@@ -101,11 +102,10 @@ function App() {
           {error && <p className="error" role="alert">{error}</p>}
           <form onSubmit={ask}>
             <label htmlFor="question">{chat.turns.length ? 'Ask a follow-up' : 'Ask a question'}</label>
-            <textarea id="question" placeholder={chat.turns.length ? 'What documents do I need?' : 'Who is eligible for PM-KISAN?'}
+            <ChatInput id="question" placeholder={chat.turns.length ? 'What documents do I need?' : 'Who is eligible for PM-KISAN?'}
               disabled={busy} value={question} onChange={e => setQuestion(e.target.value)} required maxLength={10000} />
-            <div className="form-footer"><span>Type "clear history" to start over. This tab keeps 10 turns for 30 minutes of inactivity.
-              OpenAI plans searches for each turn and uses recent history for follow-ups. Admin diagnostics retain queries for up to 8 hours. Avoid private details.</span>
-              <button disabled={busy || !question.trim()}>{busy ? 'Working…' : 'Send'}</button></div>
+            <div className="form-footer"><span>Enter to send · Shift+Enter for a new line. Type "clear history" to start over. This tab keeps 10 turns for 30 minutes of inactivity.
+              OpenAI plans searches for each turn and uses recent history for follow-ups. Admin diagnostics retain queries for up to 8 hours. Avoid private details.</span></div>
           </form>
         </section></>}
       {token && <Admin token={token} answer={answer} onExpired={() => { setToken(null); setLogin(true); }} />}

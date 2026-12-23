@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendTurn, chatCommand, readChat, recentContext, saveChat, ttl} from './chat.js';
+import {appendTurn, chatCommand, readChat, recentContext, saveChat, sendOnEnter, ttl} from './chat.js';
+
+test('plain Enter sends once while editing and IME keys keep their native behaviour', () => {
+  let sent = 0, prevented = 0;
+  const input = { value: 'Question', form: { requestSubmit() { sent++; } } };
+  const press = options => sendOnEnter({key: 'Enter', nativeEvent: {}, currentTarget: input,
+    preventDefault() { prevented++; }, ...options});
+  press({shiftKey: true});
+  press({nativeEvent: {isComposing: true}});
+  press({nativeEvent: {keyCode: 229}});
+  press({key: 'a'});
+  assert.equal(prevented, 0);
+  press();
+  assert.equal(prevented, 1);
+  assert.equal(sent, 1);
+  press({repeat: true});
+  press({currentTarget: {...input, disabled: true}});
+  press({currentTarget: {...input, value: '   '}});
+  assert.equal(sent, 1);
+});
 
 test('reload, new chat and inactivity expiry', () => {
   const store = new Map();

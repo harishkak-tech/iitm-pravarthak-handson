@@ -1,6 +1,7 @@
 """Adapt a fresh graph turn to the public and golden-set answer contracts."""
 from time import perf_counter
 from src import retrieval_trace as audit
+from src.agent_prompts import SCOPE_REPLY
 from .agent_loop import Agent, answer_sources
 from .tools import TOOLS
 from .workflow import run_graph
@@ -9,7 +10,7 @@ from .workflow import run_graph
 class ChatHistory:
     """The browser owns the public transcript. It cannot supply trusted evidence."""
     def __init__(self, history):
-        self.history = history
+        self.history = [pair for pair in history if pair[1] != SCOPE_REPLY]
 
     def read(self):
         return {}, self.history

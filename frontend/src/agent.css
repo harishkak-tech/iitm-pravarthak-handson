@@ -22,4 +22,8 @@
 .publicChat .assistantTurn{padding:4px 12px 12px 0;line-height:1.6;border-bottom:1px solid #dae2db}
 .publicChat form{margin-top:18px}
 .publicChat .form-footer span{max-width:65ch}
-.publicChat .form-footer button{flex-shrink:0}
+.chatInput { display: flex; gap: 12px; align-items: center; }
+.chatInput textarea { flex: 1; min-width: 0; }
+.chatInput button { display: grid; place-items: center; flex: 0 0 44px; height: 44px; padding: 0; border-radius: 50%; }
+.chatInput button:focus-visible { outline: 2px solid #1c5145; outline-offset: 3px; }
+.chatInput + .form-footer { margin-top: 10px; }

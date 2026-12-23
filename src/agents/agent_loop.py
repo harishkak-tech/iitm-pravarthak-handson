@@ -9,6 +9,7 @@ import httpx
 from pydantic import ValidationError
 
 from src import retrieval_trace as audit
+from src.agent_prompts import SCOPE_REPLY
 from .hitl import approval
 from .injection_defence import safe, UnsafeEvidence
 from .planner import Step
@@ -129,6 +130,9 @@ class Agent:
             steps, context, history, planner, response = await asyncio.wait_for(
                 prepare_turn(state["question"], self.session, self.provider, self.tools, self.limits),
                 self.remaining())
+            if planner == "out_of_scope":
+                return {"steps": [], "results": [], "status": "completed", "planner": "model",
+                        "answer": SCOPE_REPLY, "final": {"reason": "out_of_scope", "sources": []}}
             steps = self.bounded(steps)
             audit.plan(steps, planner)
             if any(step.tool not in self.tools for step in steps):
@@ -290,7 +294,7 @@ class Agent:
                                 "status": "replan", "suggestions": []}
                     if raw.decision == "unsafe_or_out_of_scope":
                         result = decision("insufficient", passages=len(evidence))
-                        result.update(answer="I can only answer supported policy questions.",
+                        result.update(answer=SCOPE_REPLY,
                                       final={"reason":"unsafe_or_out_of_scope", "sources":[]})
                         return result
                     raw = [dict(tool="policy", **r.model_dump(exclude_none=True))
@@ -455,7 +459,8 @@ class Agent:
         return await run_graph(question, self, approve)
 
     def record(self, state):
-        if self.session and state["status"] in ("completed", "clarify"):
+        if (self.session and state["status"] in ("completed", "clarify")
+                and state.get("final", {}).get("reason") not in ("out_of_scope", "unsafe_or_out_of_scope")):
             context = state["context"]
             if state["steps"]:
                 context["intent"] = state["steps"][-1].tool

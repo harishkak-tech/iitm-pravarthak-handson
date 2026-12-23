@@ -52,8 +52,8 @@ def test_session():
 
 def test_limits_and_parity():
     for query, calls, expected in [
-        ("calculate 5% of 1000", [calculation(5, 1000)], "completed"),
-        ("calculate 101% of 100", [calculation(101, 100)], "blocked"),
+        ("calculate 5% of 1000 subsidy", [calculation(5, 1000)], "completed"),
+        ("calculate 101% of 100 subsidy", [calculation(101, 100)], "blocked"),
         ("latest PMEGP", [WEB], "escalated"),
         ("latest PMEGP", [WEB] * 6, "blocked"),
     ]:

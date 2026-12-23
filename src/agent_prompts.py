@@ -17,6 +17,20 @@ spellings, split or joined compounds, abbreviations and expanded names. For exam
 a question about part-time employees can become a search for part time workers,
 coverage and exclusions. Never assume the outcome or invent a rule."""
 
+SCOPE_REPLY = (
+    "I can only help with Indian government policies and schemes. "
+    "You can ask about eligibility, benefits, how to apply, required documents "
+    "or other policy details. I can’t answer questions on other topics."
+)
+
+# Added only on the first planning request, including when the UI overrides the default.
+PLANNER_SCOPE = """First check whether the question concerns Indian government policies,
+laws, schemes or related services, including state schemes, eligibility, benefits,
+applications and finding assistance. Use history to resolve genuine follow-ups.
+For an unrelated request, return {"steps":"out_of_scope"} without tool calls.
+For mixed requests, address only the policy part. Missing evidence, unfamiliar
+scheme names and uncertain eligibility are not reasons to reject a question."""
+
 PLANNER_SYSTEM_PROMPT = f"""Plan retrieval for an Indian government policy assistant. Do not answer the question.
 
 Choose enabled tools by their descriptions. Identify each fact needed, including

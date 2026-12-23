@@ -121,3 +121,22 @@ def test_chat_stream_handles_errors_without_leaking_details(monkeypatch):
         response = client.post("/chat/stream", json={"question":"Training benefits?"})
         assert response.json()["type"] == "error"
         assert "private provider details" not in response.text
+
+
+def test_off_topic_stream_skips_retrieval_even_after_policy_question(monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.agent_prompts import SCOPE_REPLY
+
+    planner = AsyncMock(return_value='out_of_scope')
+    monkeypatch.setattr(PlannerMeter, "__call__", planner)
+    with TestClient(main.app) as client:
+        for question in ("What's the weather in Chennai?", "Write Python code", "10% of 100"):
+            response = client.post("/api/chat/stream", json={
+                "question": question, "history": [{"question": "Explain PMEGP", "answer": "Overview"}]})
+            progress, final = [json.loads(line) for line in response.iter_lines()]
+            assert progress["stage"] == "planning"
+            assert final["type"] == "final"
+            assert final["answer"]["reason"] == "out_of_scope"
+            assert final["answer"]["content"] == SCOPE_REPLY
+            assert not final["answer"]["sources"]
+    assert planner.await_count == 3
