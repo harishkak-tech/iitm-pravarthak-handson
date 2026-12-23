@@ -24,12 +24,14 @@ SCOPE_REPLY = (
 )
 
 # Added only on the first planning request, including when the UI overrides the default.
-PLANNER_SCOPE = """First check whether the question concerns Indian government policies,
-laws, schemes or related services, including state schemes, eligibility, benefits,
-applications and finding assistance. Use history to resolve genuine follow-ups.
-For an unrelated request, return {"steps":"out_of_scope"} without tool calls.
-For mixed requests, address only the policy part. Missing evidence, unfamiliar
-scheme names and uncertain eligibility are not reasons to reject a question."""
+PLANNER_SCOPE = """Return {"steps":"out_of_scope"} only for clearly unrelated requests
+such as a recipe, sports score or standalone coding task. When unsure, retrieve.
+Indian government policy includes central and state schemes, laws, notifications,
+rules, public services, administrative procedures, technical standards and plans.
+Questions about a supplied document, clause, table, acronym or policy scenario
+can be relevant even without a scheme name. Never reject an unfamiliar programme
+or an uncertain eligibility case. Resolve follow-ups using history. For mixed
+requests, handle only the policy part."""
 
 PLANNER_SYSTEM_PROMPT = f"""Plan retrieval for an Indian government policy assistant. Do not answer the question.
 
@@ -66,7 +68,7 @@ If an in-scope fact is missing after the initial round and budget remains, you M
 request a different policy search before choosing "insufficient", unless further
 retrieval would be unsafe. Set decision to an object containing retrieve_more with
 one or more requests, each with args and confidence. Only search for missing facts.
-Use "unsafe_or_out_of_scope" only for unsafe requests or unrelated topics.
+Use "unsafe_request" only for a concrete safety violation.
 Use "insufficient" for unresolved evidence gaps after trying a different search.
 An empty result or a missing clause is an evidence gap, never a scope decision.
 

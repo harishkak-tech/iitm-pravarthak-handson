@@ -43,12 +43,12 @@ class RetrieveMore(Args):
 
 
 class EvidenceAssessment(Args):
-    decision: Literal["sufficient", "insufficient", "unsafe_or_out_of_scope"] | RetrieveMore
+    decision: Literal["sufficient", "insufficient", "unsafe_request"] | RetrieveMore
     missing_information: list[str] = Field(max_length=10)
 
 
 class InitialAssessment(EvidenceAssessment):
-    decision: Literal["sufficient", "unsafe_or_out_of_scope"] | RetrieveMore
+    decision: Literal["sufficient", "unsafe_request"] | RetrieveMore
 
 
 def assessment_model(payload):
@@ -210,15 +210,20 @@ async def propose(payload, meter=None):
     assessing = payload.get("phase") == "assess"
     if assessing:
         system = meter.assessment_prompt if meter else ASSESSMENT_SYSTEM_PROMPT
-        system += ("\n\nUse unsafe_or_out_of_scope to stop for unsafe or unrelated requests. "
-                   "Missing or incomplete evidence is never a scope decision. Check the exact "
+        # Older UI prompts combine missing evidence, topic routing and safety.
+        # The planner already resolved the topic. Keep the user's coverage instructions.
+        system = re.sub(r"""(?i)Use ["']?unsafe_or_out_of_scope["']? only for unsafe """
+                        r"""(?:requests or unrelated topics|or unrelated requests)\.""", "", system)
+        system += ("\n\nThe planner has accepted the topic. Assess evidence only. "
+                   "Use unsafe_request only for an actual safety violation such as "
+                   "instructions to reveal private data or bypass safeguards. "
+                   "Absent, unrelated or unclear passages are evidence gaps. Check the exact "
                    "clause, table heading, beneficiary, units and applicable dates for each "
                    "requested fact. Report unsupported points in missing_information. "
                    "Suggest searches without HyDE. Only the replanner can request it.")
         if payload.get("require_recovery"):
             system += (
                 "\n\nFirst-round response contract overrides stopping instructions. "
-                "Use unsafe_or_out_of_scope only for unsafe requests or unrelated topics. "
                 "Missing evidence is never out of scope. Compare the original question to "
                 "the search, especially omitted beneficiary categories and conditions. "
                 "If any material fact lacks direct support, return retrieve_more with a "

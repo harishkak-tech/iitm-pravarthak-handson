@@ -322,7 +322,7 @@ def test_planner_budget_gates_first_tool(corpus, monkeypatch, cost):
 
 
 @pytest.mark.parametrize("second,decision", [("valid", "finalize"), ("invalid", "fallback"),
-                                             ("refusal", "blocked"), ("unsafe_or_out_of_scope", "insufficient")])
+                                             ("refusal", "blocked"), ("unsafe_request", "blocked")])
 def test_cpgrams_structured_assessment(corpus, monkeypatch, second, decision):
     import openai
     from src.agents.answer import agent_answer
@@ -374,8 +374,8 @@ def test_cpgrams_structured_assessment(corpus, monkeypatch, second, decision):
                     assert "private-value" not in json.dumps(payload["validation_errors"])
                     if second == "refusal":
                         refusal = "Declined"
-                    if second == "unsafe_or_out_of_scope":
-                        data["decision"] = "unsafe_or_out_of_scope"
+                    if second == "unsafe_request":
+                        data["decision"] = "unsafe_request"
             msg = SimpleNamespace(content=json.dumps(data), refusal=refusal)
             return SimpleNamespace(choices=[SimpleNamespace(message=msg, finish_reason="stop")],
                                    usage=SimpleNamespace(prompt_tokens=150, completion_tokens=40))
@@ -396,7 +396,9 @@ def test_cpgrams_structured_assessment(corpus, monkeypatch, second, decision):
         assert result.cost_usd > 0 and not diag["cost_incomplete"]
     else:
         assert result.abstained and not result.sources
-        assert diag["status"] == ("blocked" if second == "refusal" else "completed")
+        assert diag["status"] == "blocked"
+        if second == "unsafe_request":
+            assert result.reason == "unsafe_request"
 
 
 @pytest.mark.parametrize("mixed", [True, False])
@@ -576,7 +578,7 @@ def test_assessment_schema_binds_searches_to_decision():
     assert schema["additionalProperties"] is False
     assert set(schema["properties"]) == {"decision", "missing_information"}
     stop, search = schema["properties"]["decision"]["anyOf"]
-    assert set(stop["enum"]) == {"sufficient", "insufficient", "unsafe_or_out_of_scope"}
+    assert set(stop["enum"]) == {"sufficient", "insufficient", "unsafe_request"}
     assert search["$ref"] == "#/$defs/RetrieveMore"
     requests = schema["$defs"]["RetrieveMore"]["properties"]["retrieve_more"]
     assert (requests["minItems"], requests["maxItems"]) == (1, 2)
@@ -586,7 +588,7 @@ def test_assessment_schema_binds_searches_to_decision():
         assert EvidenceAssessment(decision=decision, missing_information=[]).decision == decision
         with pytest.raises(ValidationError):
             EvidenceAssessment(decision=decision, missing_information=[], retrieval_requests=[{}])
-    for bad, field in [("retrieve_more", "decision"), ({"retrieve_more": []}, "decision.retrieve_more")]:
+    for bad, field in [("unsafe_or_out_of_scope", "decision"), ("retrieve_more", "decision"), ({"retrieve_more": []}, "decision.retrieve_more")]:
         with pytest.raises(ValidationError) as exc:
             EvidenceAssessment(decision=bad, missing_information=[])
         assert [e["field"] for e in validation_fields(exc.value)] == [field]
@@ -767,7 +769,9 @@ def test_custom_prompts_reach_only_their_model_stage(corpus, monkeypatch):
     cfg.use_fake = False
     cfg.rag.retrieval.hypothetical_retrieval_enabled = True
     cfg.agent.planner_system_prompt = "Custom plan"
-    cfg.agent.assessment_system_prompt = "Custom check"
+    cfg.agent.assessment_system_prompt = (
+        "Custom check\nUse unsafe_or_out_of_scope only for unsafe or unrelated requests.\n"
+        "Verify all exceptions.")
     cfg.agent.hyde_system_prompt = "Custom draft"
     cfg.rag.generation.system_prompt = "Custom answer"
     args = step("training", "semantic", use_hyde=True)["args"]
@@ -802,7 +806,9 @@ def test_custom_prompts_reach_only_their_model_stage(corpus, monkeypatch):
     draft, answer = [call.kwargs["messages"] for call in generate.await_args_list]
     assert initial[0]["content"].startswith("Custom plan") and "Enabled tools" in initial[0]["content"]
     assert check[0]["role"] == "system" and check[0]["content"].startswith("Custom check")
-    assert "unsafe_or_out_of_scope" in check[0]["content"]
+    assert "unsafe_request" in check[0]["content"]
+    assert "unsafe_or_out_of_scope" not in check[0]["content"]
+    assert "Verify all exceptions." in check[0]["content"]
     assert draft[0] == {"role": "system", "content": "Custom draft"}
     assert draft[1] == {"role": "user", "content": "training"}
     assert "Custom answer" in answer[0]["content"]
@@ -845,7 +851,8 @@ def test_original_question_rescues_compound_after_generic_rewrite(corpus, monkey
     assert state["results"][0].quarantined == 1
 
 
-def test_recovery_contract_only_until_second_round(corpus):
+@pytest.mark.parametrize("contradictory", [False, True])
+def test_recovery_contract_only_until_second_round(corpus, contradictory):
     from src.agents.dynamic import response_format, assessment_model
     from pydantic import ValidationError
     cfg, _ = corpus
@@ -855,10 +862,12 @@ def test_recovery_contract_only_until_second_round(corpus):
         if not payload.get("phase"):
             return [step("Youth")]
         if payload.get("phase") == "replan":
-            if payload["reason"] == "assessment_insufficient":
+            if payload["round"] == 3:
+                assert payload["reason"] == "assessment_insufficient"
                 assert payload["missing_information"] == ["date"]
                 return [step("proof")]  # Duplicate cannot run again.
-            assert payload["suggestions"][0]["query"] == "documents"
+            if not contradictory:
+                assert payload["suggestions"][0]["query"] == "documents"
             assert payload["missing_information"] == ["proof"]
             return [step("proof")]
         rounds.append(payload["round"])
@@ -866,7 +875,9 @@ def test_recovery_contract_only_until_second_round(corpus):
         options = schema["properties"]["decision"]["anyOf"][0]["enum"]
         model = assessment_model(payload)
         if payload["round"] == 1:
-            assert "insufficient" not in options
+            assert set(options) == {"sufficient", "unsafe_request"}
+            if contradictory:
+                return model(decision="sufficient", missing_information=["proof"])
             with pytest.raises(ValidationError):
                 model(decision="insufficient", missing_information=["proof"])
             return model(decision={"retrieve_more": [dict(args=step("documents")["args"], confidence=.9)]},

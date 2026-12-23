@@ -289,14 +289,14 @@ class Agent:
                     details.update(coverage="retrieve_more" if requests else raw.decision,
                                    requested_searches=len(requests),
                                    missing_information=[audit.clean(x) for x in raw.missing_information])
-                    if raw.decision == "insufficient":
+                    if raw.decision == "unsafe_request":
+                        return {**decision("blocked", passages=len(evidence)), "status": "blocked",
+                                "answer": "I can't help with this request for safety reasons.",
+                                "final": {"reason": "unsafe_request", "sources": []}}
+                    if raw.decision == "insufficient" or (
+                            raw.decision == "sufficient" and any(x.strip() for x in raw.missing_information)):
                         return {**decision("insufficient", passages=len(evidence)),
                                 "status": "replan", "suggestions": []}
-                    if raw.decision == "unsafe_or_out_of_scope":
-                        result = decision("insufficient", passages=len(evidence))
-                        result.update(answer=SCOPE_REPLY,
-                                      final={"reason":"unsafe_or_out_of_scope", "sources":[]})
-                        return result
                     raw = [dict(tool="policy", **r.model_dump(exclude_none=True))
                            for r in requests]
                 if isinstance(raw, list) and any(
@@ -409,8 +409,6 @@ class Agent:
         queries = [s.args["query"] for s in state["steps"] if s.tool=="policy"]
         if not evidence and not any(r.hits for r in state["results"]) and any(r.quarantined for r in state["results"]):
             return {"status":"blocked", "answer":"No safe passages available."}
-        if state["assessments"][-1].get("coverage") == "unsafe_or_out_of_scope":
-            return {}
         if not evidence or state["assessments"][-1]["decision"] == "insufficient":
             return {"status":"replan", "final":{"reason":"evidence_insufficient","sources":[]}}
         if self.exhausted():
@@ -460,7 +458,7 @@ class Agent:
 
     def record(self, state):
         if (self.session and state["status"] in ("completed", "clarify")
-                and state.get("final", {}).get("reason") not in ("out_of_scope", "unsafe_or_out_of_scope")):
+                and state.get("final", {}).get("reason") != "out_of_scope"):
             context = state["context"]
             if state["steps"]:
                 context["intent"] = state["steps"][-1].tool
